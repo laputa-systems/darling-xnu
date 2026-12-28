@@ -31,7 +31,27 @@ long sys_kill(int pid, int signum, int posix)
 	if (signum && !linux_signum)
 		return -EINVAL;
 
+	// BSD SIGSTOP is mapped to LINUX_SIGSTKFLT above so that a debugger's attach stop
+	// reaches sigexc; a regular kill(SIGSTOP), though, must be a real kernel stop:
+	// Linux discards a pending kernel stop signal on SIGCONT, while a queued STKFLT is
+	// delivered before SIGCONT and stops the process again right after it was continued.
+	// Reproducer: qualification/repro/unix_job_control.c (job control).
+	if (signum == SIGSTOP)
+		linux_signum = LINUX_SIGSTOP;
+
 	ret = LINUX_SYSCALL(__NR_kill, pid, linux_signum);
+	if (ret < 0)
+		ret = errno_linux_to_bsd(ret);
+
+	return ret;
+}
+
+// Deliver SIGSTOP as LINUX_SIGSTKFLT so the target's sigexc handler reports the stop
+// through darlingserver (used by ptrace attach, where the tracer consumes it).
+long sys_kill_sigexc_stop(int pid)
+{
+	int ret = LINUX_SYSCALL(__NR_kill, pid, LINUX_SIGSTKFLT);
+
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
 

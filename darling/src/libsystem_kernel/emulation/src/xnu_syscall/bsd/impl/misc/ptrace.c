@@ -372,7 +372,7 @@ long sys_ptrace(int request, int pid, void* addr, int data)
 			}
 
 			tracee_add(pid);
-			sys_kill(pid, SIGSTOP, 1);
+			sys_kill_sigexc_stop(pid);
 			resume_stopped_at_start(pid);
 
 			ret = dserver_rpc_ptrace_sigexc(pid, true);
@@ -397,7 +397,7 @@ long sys_ptrace(int request, int pid, void* addr, int data)
 				// the signal-based variant of PT_ATTACHEXC: the target is stopped,
 				// and PT_CONTINUE resumes it
 				tracee_add(pid);
-				sys_kill(pid, SIGSTOP, 1);
+				sys_kill_sigexc_stop(pid);
 				resume_stopped_at_start(pid);
 			}
 			cmd = "PT_ATTACH"; break;
