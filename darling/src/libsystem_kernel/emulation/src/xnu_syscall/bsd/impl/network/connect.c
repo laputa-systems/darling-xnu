@@ -57,10 +57,30 @@ long sys_connect_nocancel(int fd, const void* name, int socklen)
 	return sys_connect_common(fd, name, socklen, false);
 }
 
+// Darwin refuses a connection to a full AF_UNIX stream backlog at once with
+// ECONNREFUSED; Linux sleeps in connect() until the listener drains the queue,
+// which never happens when the test fills the backlog and does not accept.
+// A blocking connect is therefore issued non-blocking and Linux's EAGAIN reply
+// for a full backlog is reported as ECONNREFUSED, as on macOS.
+// Reproducer: qualification/repro/unix_backlog.c in the campaign repository;
+// frozen case xsh.suite.rust.integration.v1::integration::runtime::unix_connect_stream::unix_connect_stream_full_backlog_is_refused_at_once.
+static int is_af_unix_stream(int fd, const void* name, int socklen)
+{
+	int type = 0, typelen = sizeof(type);
+
+	if (name == NULL || socklen < 2 || ((const struct sockaddr*) name)->sa_family != AF_UNIX)
+		return 0;
+	if (sys_getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &typelen) < 0 || type != SOCK_STREAM)
+		return 0;
+	return 1;
+}
+
 static long sys_connect_common(int fd, const void* name, int socklen, bool cancelable)
 {
 	int ret;
 	struct sockaddr_fixup* fixed;
+	long saved_flags = 0;
+	int unix_stream;
 
 	if (socklen > 512)
 		return -EINVAL;
@@ -79,14 +99,27 @@ static long sys_connect_common(int fd, const void* name, int socklen, bool cance
 		return -EISCONN;
 	}
 
+	unix_stream = is_af_unix_stream(fd, name, socklen);
+	if (unix_stream) {
+		long flags = LINUX_SYSCALL(__NR_fcntl, fd, 3 /*F_GETFL*/, 0);
+		if (flags >= 0 && !(flags & 0x800 /*O_NONBLOCK*/)) {
+			LINUX_SYSCALL(__NR_fcntl, fd, 4 /*F_SETFL*/, flags | 0x800 /*O_NONBLOCK*/);
+			saved_flags = flags;
+		}
+	}
+
 #ifdef __NR_socketcall
 	ret = LINUX_SOCKETCALL_C(cancelable, LINUX_SYS_CONNECT, fd, fixed, socklen);
 #else
 	ret = LINUX_SYSCALL_C(cancelable, __NR_connect, fd, fixed, socklen);
 #endif
+	if (saved_flags != 0)
+		LINUX_SYSCALL(__NR_fcntl, fd, 4 /*F_SETFL*/, saved_flags);
 	sockaddr_fixup_release(dir_fd);
 
-	if (ret < 0)
+	if (unix_stream && ret == -LINUX_EAGAIN)
+		ret = -ECONNREFUSED;
+	else if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
 
 	return ret;
