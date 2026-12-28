@@ -1203,8 +1203,23 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 		{
 			if (bsd_signum == SIGTSTP || bsd_signum == SIGSTOP)
 			{
-				kern_printf("sigexc: emulating SIGTSTP/SIGSTOP\n");
-				LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
+				// Linux's SIGCONT discards a pending kernel stop signal; Darwin's SIGSTOP and
+				// SIGTSTP reach this handler as SIGSTKFLT (see signum_bsd_to_linux), which
+				// Linux does not treat as a stop signal, so a SIGCONT delivered together
+				// with it leaves the stop queued; it is then delivered first (16 < 18) and
+				// stops the process again right after it was continued. Drop the stop when
+				// a SIGCONT is pending, as the kernel stop would have been discarded.
+				linux_sigset_t pending = 0;
+				long pending_rc = LINUX_SYSCALL(__NR_rt_sigpending, &pending, sizeof(pending));
+				if (pending_rc == 0 && (pending & (1ull << (LINUX_SIGCONT - 1))) != 0)
+				{
+					kern_printf("sigexc: SIGCONT pending, dropping the stop\n");
+				}
+				else
+				{
+					kern_printf("sigexc: emulating SIGTSTP/SIGSTOP\n");
+					LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
+				}
 			}
 			else
 			{
