@@ -1203,12 +1203,17 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 		{
 			if (bsd_signum == SIGTSTP || bsd_signum == SIGSTOP)
 			{
-				// Linux's SIGCONT discards a pending kernel stop signal, and the kernel
-				// reports the signal that caused a stop in the wait status. Re-raise this
-				// stop signal with the default disposition so the kernel performs the stop
-				// and reports this signal (SIGTSTP or SIGSTOP) as Darwin does; a pending
-				// SIGCONT still drops the stop, as the kernel would have discarded it.
-				// Darwin oracle: qualification/semantics/sigtstp_default_stop.c.
+				// This branch is reached for a default-disposition stop request: a real
+				// kill(SIGSTOP) is a kernel stop already (sys_kill sends LINUX_SIGSTOP), so
+				// here bsd SIGTSTP arrives as LINUX_SIGTSTP and the ptrace attach stop
+				// (sys_kill_sigexc_stop) arrives as LINUX_SIGSTKFLT. The stop is emulated
+				// with a self-sent LINUX_SIGSTOP, as sigexc cannot make Linux stop on
+				// another signal from here: resetting SIGTSTP to SIG_DFL and re-raising it
+				// (tried in 9c5265ba) hung, and re-raising STKFLT kills the process.
+				// Known divergence (qualification/semantics/sigtstp_default_stop.c): a
+				// SIGTSTP stop is therefore reported to wait4 as SIGSTOP, not SIGTSTP, and
+				// Darwin reports a continuation for a SIGCONT sent while the stop is pending.
+				// A pending SIGCONT still drops the stop, as the kernel stop would be discarded.
 				linux_sigset_t pending = 0;
 				long pending_rc = LINUX_SYSCALL(__NR_rt_sigpending, &pending, sizeof(pending));
 				if (pending_rc == 0 && (pending & (1ull << (LINUX_SIGCONT - 1))) != 0)
@@ -1217,16 +1222,8 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 				}
 				else
 				{
-					kern_printf("sigexc: stopping with signal %d\n", linux_signum);
-					struct linux_sigaction sa;
-					sa.sa_sigaction = (linux_sig_handler*) NULL; // SIG_DFL
-					sa.sa_mask = 0x7fffffff;
-					sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
-					sa.sa_restorer = sig_restorer;
-					LINUX_SYSCALL(__NR_rt_sigaction, linux_signum, &sa, NULL, sizeof(sa.sa_mask));
-					linux_sigset_t unblock = (1ull << (linux_signum - 1));
-					LINUX_SYSCALL(__NR_rt_sigprocmask, 1 /* LINUX_SIG_UNBLOCK */, &unblock, NULL, sizeof(linux_sigset_t));
-					LINUX_SYSCALL(__NR_tgkill, LINUX_SYSCALL0(__NR_getpid), LINUX_SYSCALL0(__NR_gettid), linux_signum);
+					kern_printf("sigexc: emulating SIGTSTP/SIGSTOP\n");
+					LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
 				}
 			}
 			else
