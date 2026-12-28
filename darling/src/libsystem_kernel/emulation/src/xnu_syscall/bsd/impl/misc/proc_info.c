@@ -488,7 +488,9 @@ static long _proc_pidinfo_pidthreadinfo(int32_t pid, uint64_t thread_handle, voi
 					break;
 				case 'T':
 				case 't':
-					info->pth_run_state = TH_STATE_STOPPED;
+					// Darwin reports a SIGSTOPped process's thread as waiting
+					// (qualification/semantics/proc_thread_state.c oracle)
+					info->pth_run_state = TH_STATE_WAITING;
 					break;
 				case 'Z':
 				case 'X':
@@ -535,25 +537,23 @@ static long _proc_pidinfo_shortbsdinfo(int32_t pid, void* buffer, int32_t bufsiz
 	if (!darling_process_name(pid, info->pbsi_comm, sizeof(info->pbsi_comm)))
 		strncpy(info->pbsi_comm, elem, sizeof(info->pbsi_comm));
 
-	// process state
+	// process state: XNU's p_stat stays SRUN while the process runs or sleeps (sleep is a
+	// thread state) and becomes SSTOP only when the process is stopped (or SZOMB when it exits).
+	// Darwin oracle: qualification/semantics/proc_thread_state.c.
 	READELEM();
 	switch (*elem)
 	{
-		case 'R':
-			info->pbsi_status = SRUN;
-			break;
-		case 'S':
-		case 'D':
-			info->pbsi_status = SSLEEP;
-			break;
 		case 'T':
+		case 't':
 			info->pbsi_status = SSTOP;
 			break;
 		case 'Z':
+		case 'X':
 			info->pbsi_status = SZOMB;
 			break;
 		default:
-			info->pbsi_status = SSLEEP;
+			info->pbsi_status = SRUN;
+			break;
 	}
 
 	// ppid

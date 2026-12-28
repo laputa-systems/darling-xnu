@@ -950,11 +950,11 @@ static bool default_action_ignores(int bsd_signum)
 
 // Whether this handler will run a handler of the application for the signal (unless the server changes the signal,
 // as a debugger can). Only such a signal ends a wait of the thread in XNU: psignal_internal() calls
-// thread_abort_safely() for a signal it delivers, not for one that is ignored, by SIG_IGN or by default, nor for
-// SIGCONT, which this handler passes over. For any other, the interrupt is transparent, as Darling's own are.
+// thread_abort_safely() for a signal it delivers, not for one that is ignored, by SIG_IGN or by default.
+// For any other, the interrupt is transparent, as Darling's own are.
 static bool runs_app_handler(int linux_signum)
 {
-	if (linux_signum == LINUX_SIGCONT || linux_signum <= 0 || linux_signum >= 32)
+	if (linux_signum <= 0 || linux_signum >= 32)
 		return false;
 	if (signum_linux_to_bsd(linux_signum) <= 0)
 		return false;
@@ -1079,9 +1079,9 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 	kern_printf("sigexc_handler(%d, %p, %p)\n", linux_signum, info, ctxt);
 
 
-	if (linux_signum == LINUX_SIGCONT)
-		goto out;
-
+	// SIGCONT is a normal catchable signal on Darwin: with SIG_DFL or SIG_IGN the branches
+	// below do nothing (default_action_ignores), with an application handler they run it
+	// (qualification/semantics/sigstop_kill.c).
 	int bsd_signum = signum_linux_to_bsd(linux_signum);
 	if (bsd_signum <= 0)
 	{
@@ -1203,12 +1203,12 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 		{
 			if (bsd_signum == SIGTSTP || bsd_signum == SIGSTOP)
 			{
-				// Linux's SIGCONT discards a pending kernel stop signal; Darwin's SIGSTOP and
-				// SIGTSTP reach this handler as SIGSTKFLT (see signum_bsd_to_linux), which
-				// Linux does not treat as a stop signal, so a SIGCONT delivered together
-				// with it leaves the stop queued; it is then delivered first (16 < 18) and
-				// stops the process again right after it was continued. Drop the stop when
-				// a SIGCONT is pending, as the kernel stop would have been discarded.
+				// Linux's SIGCONT discards a pending kernel stop signal, and the kernel
+				// reports the signal that caused a stop in the wait status. Re-raise this
+				// stop signal with the default disposition so the kernel performs the stop
+				// and reports this signal (SIGTSTP or SIGSTOP) as Darwin does; a pending
+				// SIGCONT still drops the stop, as the kernel would have discarded it.
+				// Darwin oracle: qualification/semantics/sigtstp_default_stop.c.
 				linux_sigset_t pending = 0;
 				long pending_rc = LINUX_SYSCALL(__NR_rt_sigpending, &pending, sizeof(pending));
 				if (pending_rc == 0 && (pending & (1ull << (LINUX_SIGCONT - 1))) != 0)
@@ -1217,8 +1217,16 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 				}
 				else
 				{
-					kern_printf("sigexc: emulating SIGTSTP/SIGSTOP\n");
-					LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
+					kern_printf("sigexc: stopping with signal %d\n", linux_signum);
+					struct linux_sigaction sa;
+					sa.sa_sigaction = (linux_sig_handler*) NULL; // SIG_DFL
+					sa.sa_mask = 0x7fffffff;
+					sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
+					sa.sa_restorer = sig_restorer;
+					LINUX_SYSCALL(__NR_rt_sigaction, linux_signum, &sa, NULL, sizeof(sa.sa_mask));
+					linux_sigset_t unblock = (1ull << (linux_signum - 1));
+					LINUX_SYSCALL(__NR_rt_sigprocmask, 1 /* LINUX_SIG_UNBLOCK */, &unblock, NULL, sizeof(linux_sigset_t));
+					LINUX_SYSCALL(__NR_tgkill, LINUX_SYSCALL0(__NR_getpid), LINUX_SYSCALL0(__NR_gettid), linux_signum);
 				}
 			}
 			else
