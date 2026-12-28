@@ -113,6 +113,20 @@ static void siginfo_linux_to_bsd(const linux_siginfo_t* linux_si, siginfo_t* si)
 	si->si_pid = linux_si->linux_si_pid;
 	si->si_uid = linux_si->linux_si_uid;
 	si->si_status = linux_si->linux_si_status;
+	// si_status carries a signal number for these codes, in Linux numbering
+	// (SIGSTOP is 19 there and 17 in Darwin, SIGCONT 18 there and 19 in Darwin).
+	switch (si->si_code)
+	{
+		case CLD_STOPPED:
+		case CLD_CONTINUED:
+		case CLD_KILLED:
+		case CLD_DUMPED:
+		case CLD_TRAPPED:
+			si->si_status = signum_linux_to_bsd(si->si_status);
+			break;
+		default:
+			break;
+	}
 	si->si_addr = linux_si->linux_si_addr;
 	si->si_value = linux_si->linux_si_value;
 	si->si_band = linux_si->linux_si_band;
