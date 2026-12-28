@@ -462,6 +462,45 @@ static long _proc_pidinfo_pidthreadinfo(int32_t pid, uint64_t thread_handle, voi
 			info->pth_name[length-1] = 0;
 	}
 
+	// pth_run_state from the thread's Linux state letter, as libproc's
+	// pagemonitor and blocked-in-poll checks read it (TH_STATE_WAITING for a
+	// thread sleeping in a syscall such as ppoll).
+	__simple_sprintf(path, "/proc/%d/task/%d/stat", pid, tid);
+	if (read_string(path, stat, sizeof(stat)))
+	{
+		char* statptr = stat;
+		const char* elem;
+		skip_stat_elems(&statptr, 1); // skip pid
+		elem = next_stat_elem(&statptr); // comm
+		elem = next_stat_elem(&statptr); // state
+		if (elem)
+		{
+			switch (*elem)
+			{
+				case 'R':
+					info->pth_run_state = TH_STATE_RUNNING;
+					break;
+				case 'S':
+					info->pth_run_state = TH_STATE_WAITING;
+					break;
+				case 'D':
+					info->pth_run_state = TH_STATE_UNINTERRUPTIBLE;
+					break;
+				case 'T':
+				case 't':
+					info->pth_run_state = TH_STATE_STOPPED;
+					break;
+				case 'Z':
+				case 'X':
+					info->pth_run_state = TH_STATE_HALTED;
+					break;
+				default:
+					info->pth_run_state = TH_STATE_WAITING;
+					break;
+			}
+		}
+	}
+
 	// TODO: Other proc_threadinfo fields
 	return sizeof(*info);
 }
