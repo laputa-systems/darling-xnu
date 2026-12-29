@@ -1,4 +1,5 @@
 #include <darling/emulation/linux_premigration/ext/sys/inotify.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -18,6 +19,7 @@ int inotify_init (void)
 			return -1;
 		}
 
+		darling_service_fd_register(rv);
 		return rv;
 	#else
 		return inotify_init1(0);

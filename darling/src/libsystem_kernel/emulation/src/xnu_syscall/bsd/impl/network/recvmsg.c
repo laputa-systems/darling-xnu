@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <sys/errno.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/iovec.h>
@@ -34,6 +35,9 @@ long sys_recvmsg_nocancel(int socket, struct bsd_msghdr* msg, int flags)
 
 static long sys_recvmsg_common(int socket, struct bsd_msghdr* msg, int flags, bool cancelable)
 {
+	socket = darling_fd_service_lookup(socket);
+	if (socket < 0)
+		return socket;
 	int ret, linux_flags;
 	struct linux_msghdr lmsg;
 	struct linux_iovec_copy iov_copy;

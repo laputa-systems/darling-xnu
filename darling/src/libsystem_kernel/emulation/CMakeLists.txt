@@ -54,6 +54,7 @@ set(common_sources
 	src/common/base.c
 	src/common/simple.c
 	src/common/linux_abi.c
+	src/common/internal_fd.c
 )
 
 set(conversion_sources
@@ -98,6 +99,7 @@ set(linux_premigration_sources
 	src/linux_premigration/ext/inotify_rm_watch.c
 	src/linux_premigration/ext/mremap.c
 	src/linux_premigration/ext/nanosleep.c
+	src/linux_premigration/ext/ppoll.c
 	src/linux_premigration/ext/sched_yield.c
 	src/linux_premigration/ext/signalfd.c
 	src/linux_premigration/ext/sysinfo.c

@@ -3,7 +3,9 @@
 #include <sys/fcntl.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/fcntl.h>
 
 #include <darlingserver/rpc.h>
@@ -16,6 +18,10 @@ long sys_fileport_makefd(int port)
 	ret = dserver_rpc_fileport_makefd(port, &fd);
 	if (ret < 0)
 		return errno_linux_to_bsd(ret);
+
+	fd = nofile_limit_check_new(fd);
+	if (fd < 0)
+		return fd;
 
 	// like XNU, the new descriptor is closed on exec
 	sys_fcntl_nocancel(fd, F_SETFD, FD_CLOEXEC);

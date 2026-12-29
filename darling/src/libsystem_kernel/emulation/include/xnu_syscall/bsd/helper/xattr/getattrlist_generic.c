@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/conversion/dirent/getdirentries.h>
 #include <darling/emulation/conversion/stat/common.h>
@@ -1310,6 +1311,12 @@ long FUNC_NAME(int fd,
 #endif
 	struct xnu_attrlist* alist, void* buffer, __SIZE_TYPE__ size, unsigned long options)
 {
+#if !HAS_PATH
+	// fgetattrlist/fsetattrlist: a descriptor of the program
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
+#endif
 	// Pure volume capability/availability queries need no root-object fields.
 	if (!alist)
 		return -EFAULT;

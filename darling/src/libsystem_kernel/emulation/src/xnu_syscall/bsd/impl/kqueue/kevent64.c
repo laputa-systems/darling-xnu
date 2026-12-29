@@ -6,6 +6,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kevent_qos.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
@@ -48,6 +49,10 @@ long sys_kevent64_qos_data(int kq, const struct kevent64_s *changelist, int ncha
 	int ret;
 	bool has_message_priority = false;
 	bool has_mach_auxiliary = false;
+
+	kq = darling_fd_service_lookup(kq);
+	if (kq < 0)
+		return kq;
 #if !defined(VARIANT_DYLD) && !defined(__ppc__)
 	if (data_out != NULL && data_available != NULL && kevent64_qos_data_impl != NULL) {
 		size_t initial = *data_available;
@@ -90,7 +95,12 @@ long sys_kevent64(int kq, const struct kevent64_s *changelist, int nchanges,
 			struct kevent64_s *eventlist, int nevents, unsigned int flags,
 			const struct timespec *timeout)
 {
-	int ret = kevent64_impl(kq, changelist, nchanges, eventlist, nevents, flags, timeout);
+	int ret;
+
+	kq = darling_fd_service_lookup(kq);
+	if (kq < 0)
+		return kq;
+	ret = kevent64_impl(kq, changelist, nchanges, eventlist, nevents, flags, timeout);
 	if (ret < 0)
 		ret = -errno;
 	return ret;

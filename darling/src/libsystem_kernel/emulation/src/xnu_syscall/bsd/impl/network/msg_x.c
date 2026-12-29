@@ -1,4 +1,5 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/network/msg_x.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #include <sys/errno.h>
 
@@ -20,6 +21,9 @@ long sys_recvmsg_x(int socket, struct bsd_msghdr_x* msgp, unsigned int cnt, int 
 {
 	unsigned int i;
 	CANCELATION_POINT();
+	socket = darling_fd_lookup(socket);
+	if (socket < 0)
+		return socket;
 	if (cnt == 0)
 		return -EINVAL;
 	if (msgp == NULL)
@@ -44,6 +48,9 @@ long sys_sendmsg_x(int socket, struct bsd_msghdr_x* msgp, unsigned int cnt, int 
 {
 	unsigned int i;
 	CANCELATION_POINT();
+	socket = darling_fd_lookup(socket);
+	if (socket < 0)
+		return socket;
 	if (cnt == 0)
 		return -EINVAL;
 	if (msgp == NULL)

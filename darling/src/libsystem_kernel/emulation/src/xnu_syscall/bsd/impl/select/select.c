@@ -23,7 +23,7 @@
 // result and, when there is nothing else to report, wait for close() with an eventfd and return EBADF: a select()
 // that is waiting on a descriptor another thread closes fails with EBADF on macOS (observed, 26.7.3).
 // Test: tests/src/libsystem_kernel_select_tcp.c
-#define SELECT_FILTER_MAX_FDS 1024 // Darwin's FD_SETSIZE; larger sets are left alone
+#define SELECT_FILTER_MAX_FDS 1024 // Darwin's FD_SETSIZE; larger sets are EINVAL (see sys_pselect_common)
 
 #define LINUX_EFD_CLOEXEC 02000000
 #define LINUX_EFD_NONBLOCK 04000

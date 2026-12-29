@@ -1,5 +1,6 @@
 #include <darling/emulation/common/string.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/proc_info.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #define PRIVATE 1
 
@@ -840,6 +841,16 @@ static long _proc_pidfdinfo_vnodepath(int32_t pid, int fd, void* buffer, int32_t
 	if (bufsize < (int32_t) sizeof(*info))
 		return -ENOMEM;
 
+	if (fd < 0 || darling_fd_is_internal(fd))
+	{
+		// Darling's own descriptors are not the program's (nor another
+		// process's); report them like a descriptor that is not open, after
+		// telling a missing process apart.
+		if (pid >= 0 && LINUX_SYSCALL(__NR_kill, pid, 0) == -LINUX_ESRCH)
+			return -ESRCH;
+		return -EBADF;
+	}
+
 	// The host's /proc belongs to another PID namespace; resolve the path in
 	// the prefix to reach its own procfs. The fd entry itself is a symlink and
 	// must not be followed here.
@@ -940,7 +951,9 @@ static long _proc_pid_opendir(int32_t pid, const char* sub)
 			return -EPERM;
 		return errno_linux_to_bsd(ret);
 	}
-	return ret;
+	// our own directory handle is not one of the target's descriptors (raw
+	// syscalls below reach it in Darling's internal range)
+	return darling_internal_fd((int) ret);
 }
 
 // Classifies a /proc/<pid>/fd link target. Returns a PROX_FDTYPE_* value, or
@@ -985,7 +998,7 @@ static long _proc_fd_lookup(int32_t pid, int fd, char* target, int size,
 	dfd = _proc_pid_opendir(pid, "fd");
 	if (dfd < 0)
 		return dfd;
-	if (fd < 0)
+	if (fd < 0 || darling_fd_is_internal(fd))
 	{
 		LINUX_SYSCALL(__NR_close, dfd);
 		return -EBADF;
@@ -1102,7 +1115,11 @@ static long _proc_pidinfo_listfds(int32_t pid, void* buffer, int32_t bufsize)
 				fds = nfds;
 				cap = ncap;
 			}
-			fds[count++] = __simple_atoi(de->d_name, NULL);
+			int number = __simple_atoi(de->d_name, NULL);
+			// Darling's own descriptors are not the process's descriptors
+			if (number >= DARLING_INTERNAL_FD_BASE)
+				continue;
+			fds[count++] = number;
 		}
 	}
 	if (len < 0)

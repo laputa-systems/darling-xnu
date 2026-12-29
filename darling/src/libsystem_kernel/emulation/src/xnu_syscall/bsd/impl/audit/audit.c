@@ -1,4 +1,6 @@
 #include <darling/emulation/conversion/errno.h>
+#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/fcntl/open.h>
 
@@ -72,6 +74,9 @@ static int trail_open(void)
 					  BSD_O_WRONLY | BSD_O_APPEND | BSD_O_CREAT | BSD_O_CLOEXEC,
 					  0600);
 	}
+	// the trail is Darling's own descriptor, not one of the program's
+	if (fd >= 0)
+		fd = darling_internal_fd(fd);
 	return fd;
 }
 
@@ -101,13 +106,23 @@ long sys_audit(void* record, int length) {
 #endif
 	}
 
-	long written = sys_write(fd, record, (size_t) length);
+	// the trail descriptor is in Darling's internal range: write it directly
+	long written;
+	do
+		written = LINUX_SYSCALL(__NR_write, fd, record, (size_t) length);
+	while (written == -LINUX_EINTR);
 	if (written != (long) length) {
 		ret = -EIO;
-	} else if (sys_fsync(fd) < 0) {
-		// The bytes are in the page cache but not durable, so the record is
-		// not committed and the caller must be told so.
-		ret = -EIO;
+	} else {
+		long synced;
+		do
+			synced = LINUX_SYSCALL(__NR_fsync, fd);
+		while (synced == -LINUX_EINTR);
+		if (synced < 0) {
+			// The bytes are in the page cache but not durable, so the record is
+			// not committed and the caller must be told so.
+			ret = -EIO;
+		}
 	}
 
 	// Without a guard entry, don't leave the descriptor behind.

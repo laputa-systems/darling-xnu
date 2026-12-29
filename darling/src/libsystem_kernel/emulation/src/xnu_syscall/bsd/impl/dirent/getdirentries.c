@@ -7,6 +7,7 @@
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #define LINUX_SEEK_SET 0
 #define LINUX_SEEK_CUR 1
@@ -80,11 +81,15 @@ static long getdirentries_unread(int fd, int opos, long long resume, long long s
 
 long sys_getdirentries(int fd, char* ibuf, unsigned int len, long* basep)
 {
-	int ret, bpos = 0, opos = 0;
+	int ret, bpos, opos;
 	long long start = -1, resume = 0;
 
 	// bounded, so this doesn't blow up the stack
 	char buf[GETDIRENTRIES_HOST_BUF_MAX];
+
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 
 	if (basep)
 		*basep = 0;
@@ -98,39 +103,49 @@ long sys_getdirentries(int fd, char* ibuf, unsigned int len, long* basep)
 			return errno_linux_to_bsd(start);
 	}
 
-	ret = LINUX_SYSCALL(__NR_getdents64, fd, buf, getdirentries_host_len(len));
-	if (ret < 0)
-		return errno_linux_to_bsd(ret);
+	do {
+		bpos = opos = 0;
+		ret = LINUX_SYSCALL(__NR_getdents64, fd, buf, getdirentries_host_len(len));
+		if (ret < 0)
+			return errno_linux_to_bsd(ret);
 
-	while (bpos < ret && opos < len)
-	{
-		struct linux_dirent64* l64;
-		struct bsd_dirent* bsd;
-		int slen;
+		while (bpos < ret && opos < len)
+		{
+			struct linux_dirent64* l64;
+			struct bsd_dirent* bsd;
+			int slen;
 
-		l64 = (struct linux_dirent64*) (buf + bpos);
-		bsd = (struct bsd_dirent*) (ibuf + opos);
-		slen = strlen(l64->d_name);
+			l64 = (struct linux_dirent64*) (buf + bpos);
+			// a descriptor listing shows the program's descriptors only
+			if (darling_fd_entry_hidden(fd, l64->d_name))
+			{
+				bpos += l64->d_reclen;
+				continue;
+			}
+			bsd = (struct bsd_dirent*) (ibuf + opos);
+			slen = strlen(l64->d_name);
 
-		if (len-opos < ALIGN(sizeof(struct bsd_dirent) + slen + 1, 4))
-			break;
+			if (len-opos < ALIGN(sizeof(struct bsd_dirent) + slen + 1, 4))
+				break;
 
-		bsd->d_ino = l64->d_ino;
-		bsd->d_type = l64->d_type;
-		strcpy(bsd->d_name, l64->d_name);
+			bsd->d_ino = l64->d_ino;
+			bsd->d_type = l64->d_type;
+			strcpy(bsd->d_name, l64->d_name);
 
-		bsd->d_reclen = sizeof(struct bsd_dirent) + slen + 1;
-		bsd->d_namlen = slen;
+			bsd->d_reclen = sizeof(struct bsd_dirent) + slen + 1;
+			bsd->d_namlen = slen;
 
-		round_to_4(&bsd->d_reclen);
+			round_to_4(&bsd->d_reclen);
 
-		opos += bsd->d_reclen;
-		bpos += l64->d_reclen;
-		resume = l64->d_off;
-	}
+			opos += bsd->d_reclen;
+			bpos += l64->d_reclen;
+			resume = l64->d_off;
+		}
 
-	if (bpos < ret)
-		return getdirentries_unread(fd, opos, resume, start);
+		if (bpos < ret)
+			return getdirentries_unread(fd, opos, resume, start);
+		// a batch with only hidden entries is not the end of the directory
+	} while (ret > 0 && opos == 0 && bpos == ret);
 
 	return opos;
 }
@@ -139,11 +154,15 @@ struct dirent64 __DARWIN_STRUCT_DIRENTRY;
 
 long sys_getdirentries64(int fd, char* ibuf, unsigned int len, long* basep)
 {
-	int ret, bpos = 0, opos = 0;
+	int ret, bpos, opos;
 	long long start = -1, resume = 0;
 
 	// bounded, so this doesn't blow up the stack
 	char buf[GETDIRENTRIES_HOST_BUF_MAX];
+
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 
 	if (basep)
 		*basep = 0;
@@ -157,39 +176,49 @@ long sys_getdirentries64(int fd, char* ibuf, unsigned int len, long* basep)
 			return errno_linux_to_bsd(start);
 	}
 
-	ret = LINUX_SYSCALL(__NR_getdents64, fd, buf, getdirentries_host_len(len));
-	if (ret < 0)
-		return errno_linux_to_bsd(ret);
+	do {
+		bpos = opos = 0;
+		ret = LINUX_SYSCALL(__NR_getdents64, fd, buf, getdirentries_host_len(len));
+		if (ret < 0)
+			return errno_linux_to_bsd(ret);
 
-	while (bpos < ret && opos < len)
-	{
-		struct linux_dirent64* l64;
-		struct bsd_dirent64* bsd;
-		int slen;
-		unsigned short reclen;
+		while (bpos < ret && opos < len)
+		{
+			struct linux_dirent64* l64;
+			struct bsd_dirent64* bsd;
+			int slen;
+			unsigned short reclen;
 
-		l64 = (struct linux_dirent64*) (buf + bpos);
-		bsd = (struct bsd_dirent64*) (ibuf + opos);
-		slen = strlen(l64->d_name);
+			l64 = (struct linux_dirent64*) (buf + bpos);
+			// a descriptor listing shows the program's descriptors only
+			if (darling_fd_entry_hidden(fd, l64->d_name))
+			{
+				bpos += l64->d_reclen;
+				continue;
+			}
+			bsd = (struct bsd_dirent64*) (ibuf + opos);
+			slen = strlen(l64->d_name);
 
-		reclen = ALIGN(__builtin_offsetof(struct bsd_dirent64, d_name) + slen + 1, 8);
-		if (len - opos < reclen)
-			break;
+			reclen = ALIGN(__builtin_offsetof(struct bsd_dirent64, d_name) + slen + 1, 8);
+			if (len - opos < reclen)
+				break;
 
-		bsd->d_ino = l64->d_ino;
-		bsd->d_type = l64->d_type;
-		bsd->d_namlen = slen;
-		bsd->d_seekoff = 0;
-		bsd->d_reclen = reclen;
-		strcpy(bsd->d_name, l64->d_name);
+			bsd->d_ino = l64->d_ino;
+			bsd->d_type = l64->d_type;
+			bsd->d_namlen = slen;
+			bsd->d_seekoff = 0;
+			bsd->d_reclen = reclen;
+			strcpy(bsd->d_name, l64->d_name);
 
-		opos += bsd->d_reclen;
-		bpos += l64->d_reclen;
-		resume = l64->d_off;
-	}
+			opos += bsd->d_reclen;
+			bpos += l64->d_reclen;
+			resume = l64->d_off;
+		}
 
-	if (bpos < ret)
-		return getdirentries_unread(fd, opos, resume, start);
+		if (bpos < ret)
+			return getdirentries_unread(fd, opos, resume, start);
+		// a batch with only hidden entries is not the end of the directory
+	} while (ret > 0 && opos == 0 && bpos == ret);
 
 	return opos;
 }

@@ -20,6 +20,7 @@
 #include <pthread/workqueue_private.h>
 #include <pthread/workqueue_syscalls.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/common/tsd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/fcntl/open.h>
@@ -237,12 +238,15 @@ static int workloop_open_queue_locked(struct workloop* loop)
 		long fd = LINUX_SYSCALL(__NR_epoll_create1, LINUX_O_CLOEXEC);
 		if (fd < 0)
 			return -errno_linux_to_bsd(fd);
+		// the workloop's wake-up descriptors are Darling's own, not the program's
+		fd = darling_internal_fd((int) fd);
 
 		long notify = LINUX_SYSCALL(__NR_eventfd2, 0, EFD_CLOEXEC | EFD_NONBLOCK);
 		if (notify < 0) {
 			LINUX_SYSCALL1(__NR_close, fd);
 			return -errno_linux_to_bsd(notify);
 		}
+		notify = darling_internal_fd((int) notify);
 		// Watch token zero is reserved for invalidation after implicit deletion.
 		struct epoll_event event = { .events = EPOLLIN, .data.u64 = 0 };
 		long status = LINUX_SYSCALL(__NR_epoll_ctl, fd, EPOLL_CTL_ADD, notify, &event);
@@ -265,7 +269,9 @@ static int workloop_open_queue_locked(struct workloop* loop)
 		workloop_pollfd = (int)fd;
 	}
 
-	int kq = sys_kqueue();
+	// libkqueue's internal kqueue: a workloop's kqueue is not a descriptor the program has
+	extern int __darling_kqueue_internal(void);
+	int kq = __darling_kqueue_internal();
 	if (kq < 0)
 		return -kq;
 	if (!kqueue_set_close_notify(kq, workloop_notifyfd)) {

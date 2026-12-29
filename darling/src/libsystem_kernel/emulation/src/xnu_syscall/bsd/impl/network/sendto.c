@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/network/duct.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -35,6 +36,9 @@ long sys_sendto_nocancel(int fd, const void* buffer, unsigned long length,
 static long sys_sendto_common(int fd, const void* buffer, unsigned long length,
 		int flags, const void* sockaddr, int socklen, bool cancelable)
 {
+	fd = darling_fd_service_lookup(fd);
+	if (fd < 0)
+		return fd;
 	uintptr_t interruptions = sigexc_interruptions();
 	long ret = sys_sendto_once(fd, buffer, length, flags, sockaddr, socklen, cancelable);
 
@@ -48,6 +52,9 @@ static long sys_sendto_common(int fd, const void* buffer, unsigned long length,
 long sys_sendto_once(int fd, const void* buffer, unsigned long length,
 		int flags, const void* sockaddr, int socklen, bool cancelable)
 {
+	fd = darling_fd_service_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret, linux_flags;
 
 	struct sockaddr_fixup* fixed = NULL;

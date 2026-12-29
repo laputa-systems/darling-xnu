@@ -4,6 +4,7 @@
 #include <sys/fcntl.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/fcntl/open.h>
 #include <darling/emulation/conversion/network/socket.h>
@@ -32,6 +33,9 @@ long sys_accept_nocancel(int fd, void* from, int* socklen)
 
 static long sys_accept_common(int fd, void* from, int* socklen, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct sockaddr_fixup* fixed;
 	int capacity = (from != NULL && socklen != NULL) ? *socklen : 0;

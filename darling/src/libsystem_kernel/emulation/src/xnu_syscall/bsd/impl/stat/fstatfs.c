@@ -5,6 +5,7 @@
 
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
@@ -23,6 +24,9 @@ extern int sprintf(char *str, const char *format, ...);
 
 long sys_fstatfs(int fd, struct bsd_statfs* buf)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	// the legacy structure (every architecture has one, with the long fields of its own width)
 	struct bsd_statfs64 wide;
 	long ret = sys_fstatfs64(fd, &wide);
@@ -35,6 +39,9 @@ long sys_fstatfs(int fd, struct bsd_statfs* buf)
 
 long sys_fstatfs64(int fd, struct bsd_statfs64* buf)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct linux_statfs64 lbuf;
 	char proc[32];

@@ -5,6 +5,7 @@
 #include <sys/uio.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/linux_premigration/signal/sigexc.h>
@@ -38,7 +39,12 @@ long sys_write_nocancel(int fd, const void* mem, int len)
 static long sys_write_common(int fd, const void* mem, int len, bool cancelable)
 {
 	uintptr_t interruptions = sigexc_interruptions();
-	long ret = sys_write_once(fd, mem, len, cancelable);
+	long ret;
+
+	fd = darling_fd_service_lookup(fd);
+	if (fd < 0)
+		return fd;
+	ret = sys_write_once(fd, mem, len, cancelable);
 
 	if (ret > 0 && ret < len)
 	{
