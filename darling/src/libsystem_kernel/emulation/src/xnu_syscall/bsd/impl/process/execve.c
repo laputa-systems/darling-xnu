@@ -207,6 +207,7 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 	char mldr_nofile_env[48] = { '\0' };
 	char android_ld_env[3 * 4096] = { '\0' };
 	char mldr_bprefs_env[64] = { '\0' };
+	char mldr_execpath_env[4096 + sizeof("__mldr_execpath=")] = { '\0' };
 	char classic_process_path_env[4096 + 16] = { '\0' };
 
 	ret = dserver_rpc_mldr_path(mldr_path, sizeof(mldr_path), &mldr_path_length);
@@ -439,6 +440,42 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 
 		argvp = modargvp;
 		path_to_exec = mldr_path;
+
+		// Darwin's apple vector executable_path (what dyld's _NSGetExecutablePath
+		// returns) is the path the caller gave execve, with a relative path made
+		// absolute against the canonical cwd and without resolving symlinks. The
+		// vchroot-expanded path above is only for loading the file; mldr would
+		// otherwise report the expanded host path (e.g. /Volumes/SystemRoot/...)
+		// as the executable path.
+		if (!is_classic) {
+			char exec_path_buf[4096];
+			const char* exec_path = NULL;
+
+			if (fname[0] == '/') {
+				if (strlen(fname) < sizeof(exec_path_buf)) {
+					strcpy(exec_path_buf, fname);
+					exec_path = exec_path_buf;
+				}
+			} else {
+				char cwd_expanded[4096];
+				long cwd_len = LINUX_SYSCALL(__NR_getcwd, cwd_expanded, sizeof(cwd_expanded));
+				if (cwd_len > 0 && cwd_len < (long)sizeof(cwd_expanded)) {
+					struct vchroot_unexpand_args uargs;
+					strcpy(uargs.path, cwd_expanded);
+					vchroot_unexpand(&uargs);
+					if (strlen(uargs.path) + 1 + strlen(fname) < sizeof(exec_path_buf)) {
+						strcpy(exec_path_buf, uargs.path);
+						if (exec_path_buf[0] != '\0' && exec_path_buf[strlen(exec_path_buf) - 1] != '/')
+							strcat(exec_path_buf, "/");
+						strcat(exec_path_buf, fname);
+						exec_path = exec_path_buf;
+					}
+				}
+			}
+
+			if (exec_path != NULL)
+				__simple_snprintf(mldr_execpath_env, sizeof(mldr_execpath_env) - 1, "__mldr_execpath=%s", exec_path);
+		}
 	}
 
 	// set up the __mldr_sockpath env var if we're executing mldr
@@ -470,7 +507,8 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 		}
 
 		const int add_process_path = classic_process_path_env[0] != '\0';
-		const int new_env_count = (have_nofile_env ? 3 : 2) + add_android_ld + add_bprefs + add_process_path;
+		const int add_exec_path = mldr_execpath_env[0] != '\0';
+		const int new_env_count = (have_nofile_env ? 3 : 2) + add_android_ld + add_bprefs + add_process_path + add_exec_path;
 
 		// allocate a new envp and env0, env1 (+1 for trailing NULL)
 		modenvp = (const char**)__builtin_alloca(sizeof(void*) * (len + new_env_count + 1));
@@ -490,6 +528,8 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 			modenvp[env_idx++] = mldr_bprefs_env;
 		if (add_process_path)
 			modenvp[env_idx++] = classic_process_path_env;
+		if (add_exec_path)
+			modenvp[env_idx++] = mldr_execpath_env;
 
 		// append original env vars
 		if (envp) {
@@ -497,6 +537,9 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 			{
 				// replaced by the entry that android_ld_library_path built from it
 				if (add_android_ld && env_has_name(envp[i], "LD_LIBRARY_PATH"))
+					continue;
+				// the executable path execve computed replaces any the caller supplied
+				if (add_exec_path && env_has_name(envp[i], "__mldr_execpath"))
 					continue;
 				modenvp[env_idx++] = envp[i];
 			}
