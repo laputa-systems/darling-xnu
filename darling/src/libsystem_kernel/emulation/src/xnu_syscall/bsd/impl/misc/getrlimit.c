@@ -7,6 +7,7 @@
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 
 long sys_getrlimit(unsigned int which, struct xnu_rlimit* rlp)
 {
@@ -25,6 +26,10 @@ long sys_getrlimit(unsigned int which, struct xnu_rlimit* rlp)
 	// tables by it.
 	if (lwhich == LINUX_RLIMIT_NOFILE)
 		return nofile_limit_get(rlp);
+
+	// Darwin does not apply RLIMIT_DATA to mmap(); see datalimit.c.
+	if (lwhich == LINUX_RLIMIT_DATA)
+		return datalimit_get(rlp);
 
 	ret = LINUX_SYSCALL(__NR_prlimit64, 0, (unsigned int)lwhich, 0, rlp);
 	if (ret < 0)

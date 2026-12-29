@@ -7,6 +7,7 @@
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 
 long sys_setrlimit(unsigned int which, const struct xnu_rlimit* rlp)
 {
@@ -18,6 +19,13 @@ long sys_setrlimit(unsigned int which, const struct xnu_rlimit* rlp)
 
 	lim.rlim_cur = rlim_bsd_to_linux(rlp->rlim_cur);
 	lim.rlim_max = rlim_bsd_to_linux(rlp->rlim_max);
+
+	if ((which & ~BSD_RLIMIT_POSIX) == BSD_RLIMIT_DATA)
+	{
+		if (rlp->rlim_cur > rlp->rlim_max)
+			return -EINVAL;
+		return datalimit_set(rlp);
+	}
 
 	which = rlimit_bsd_to_linux(which);
 	if (which == -1)
