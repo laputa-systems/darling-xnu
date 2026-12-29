@@ -10,6 +10,7 @@
 #include <darling/emulation/conversion/fcntl/fcntl.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darlingserver/rpc.h>
 
@@ -476,6 +477,10 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 	void* ret;
 
 	linux_prot = prot_bsd_to_linux(prot);
+
+	// Darling's own descriptors are not the program's to map
+	if (darling_fd_is_internal(fd))
+		return (void*)(long)-EBADF;
 
 	if ((flags & (MAP_ANON | MAP_SHARED)) == (MAP_ANON | MAP_SHARED)) {
 		unsigned long page_mask = dc_page_size() - 1;

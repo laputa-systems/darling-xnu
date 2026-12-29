@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
@@ -65,6 +66,8 @@ static long pselect_pty_wait(int nfds, uint32_t* rfds, uint32_t* wfds,
 	}
 	long ep = LINUX_SYSCALL(__NR_epoll_create1, 0x80000); /* EPOLL_CLOEXEC */
 	if (ep < 0) return errno_linux_to_bsd(ep);
+	// the epoll descriptor is Darling's own, not one the program can observe
+	ep = darling_internal_fd((int) ep);
 	long result;
 	int limit = ep >= nfds ? ep + 1 : nfds;
 	size_t set_bytes = ((size_t)limit + 63) / 64 * 8;

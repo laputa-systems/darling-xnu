@@ -1,4 +1,5 @@
 #include <darling/emulation/linux_premigration/ext/sys/epoll.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -17,5 +18,6 @@ int epoll_create1 (int __flags)
 		return -1;
 	}
 
+	darling_service_fd_register(rv);
 	return rv;
 }

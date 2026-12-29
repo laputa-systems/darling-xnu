@@ -4,6 +4,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
@@ -17,7 +18,14 @@ long sys_kevent(int	kq, const struct kevent	*changelist, int nchanges,
 			struct	kevent *eventlist, int nevents,
 			const struct timespec *timeout)
 {
-	int ret = kevent_impl(kq, changelist, nchanges, eventlist, nevents, timeout);
+	int ret;
+
+	// the program's kqueue, or one of libkqueue's own (libdispatch's manager
+	// kqueue is not a descriptor the program has)
+	kq = darling_fd_service_lookup(kq);
+	if (kq < 0)
+		return kq;
+	ret = kevent_impl(kq, changelist, nchanges, eventlist, nevents, timeout);
 	if (ret < 0)
 		ret = -errno;
 	return ret;

@@ -9,11 +9,13 @@
 long nofile_limit_get(struct xnu_rlimit* rlp);
 long nofile_limit_set(const struct xnu_rlimit* rlp);
 
-// Returns 1 if fd is at or above the guest's soft limit.
+// Returns 1 if fd is at or above the guest's soft limit, or in Darling's
+// internal descriptor range (see internal_fd.h).
 int nofile_limit_exceeded(int fd);
 
 // For calls that just created fd (or a negative error): returns fd, or closes
-// it and returns -EMFILE if it is at or above the guest's soft limit.
+// it and returns -EMFILE if it is at or above the guest's soft limit or in
+// Darling's internal descriptor range.
 long nofile_limit_check_new(long fd);
 
 // Formats "__mldr_nofile=<soft>,<hard>" for the guest's limit into buf.

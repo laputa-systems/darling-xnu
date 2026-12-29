@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/dup2.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/fcntl/fcntl.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -49,7 +50,10 @@ long sys_dup2(int fd_from, int fd_to)
 {
 	int ret;
 
-	// dup2(2): EBADF for negative descriptors or a target beyond the descriptor limit
+	// dup2(2): EBADF for negative descriptors, Darling's own descriptors and a
+	// target beyond the descriptor limit
+	fd_from = darling_fd_lookup(fd_from);
+	fd_to = darling_fd_lookup(fd_to);
 	if (fd_from < 0 || fd_to < 0 || nofile_limit_exceeded(fd_to))
 		return -EBADF;
 

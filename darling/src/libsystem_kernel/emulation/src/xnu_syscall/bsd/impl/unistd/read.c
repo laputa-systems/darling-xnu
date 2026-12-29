@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/read.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
@@ -47,6 +48,10 @@ static long sys_read_common(int fd, void* mem, size_t len, bool cancelable)
 {
 	long ret;
 	long bpf_ret;
+
+	fd = darling_fd_service_lookup(fd);
+	if (fd < 0)
+		return fd;
 
 	if (bpf_device_fd_count && bpf_device_read(fd, mem, len, &bpf_ret))
 		return bpf_ret;

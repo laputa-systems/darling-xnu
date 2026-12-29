@@ -4,6 +4,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/kernel_control.h>
@@ -77,6 +78,9 @@ static int is_af_unix_stream(int fd, const void* name, int socklen)
 
 static long sys_connect_common(int fd, const void* name, int socklen, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct sockaddr_fixup* fixed;
 	long saved_flags = 0;
@@ -140,6 +144,9 @@ struct darling_sa_endpoints {
 
 long sys_connectx(int fd, const void* endpoints_arg, unsigned int associd, unsigned int flags, const void* iov, unsigned int iovcnt, void* len, void* connid)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	CANCELATION_POINT();
 
 	if (!endpoints_arg)
@@ -185,6 +192,9 @@ long sys_connectx(int fd, const void* endpoints_arg, unsigned int associd, unsig
 
 long sys_disconnectx(int fd, unsigned int associd, unsigned int connid)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int type = 0, typelen = sizeof(type);
 	long ret = sys_getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &typelen);
 	if (ret < 0)

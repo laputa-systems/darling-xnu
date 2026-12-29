@@ -8,6 +8,7 @@
 #include <stdbool.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/ioctl/termios.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/ioctl/filio.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/ioctl/termios.h>
@@ -20,6 +21,9 @@
 // Emulated ioctl implementation
 long sys_ioctl(int fd, int cmd, void* arg)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	if ((unsigned)cmd == CTLIOCGINFO)
 		return kernel_control_ioctl(fd, arg);
 	IOCTL_STEP(bpf_device_ioctl(fd, cmd, arg, &retval));

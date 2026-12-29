@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/readv.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/iovec.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -21,6 +22,9 @@ long sys_readv_nocancel(int fd, struct iovec* iovp, unsigned int len)
 
 static long sys_readv_common(int fd, struct iovec* iovp, unsigned int len, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 
 	struct linux_iovec_copy copy;

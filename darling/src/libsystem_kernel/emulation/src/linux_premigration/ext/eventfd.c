@@ -2,6 +2,7 @@
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/internal_fd.h>
 
 extern long cerror(int __err);
 
@@ -24,5 +25,6 @@ int __linux_eventfd (int __count, int __flags)
 		return -1;
 	}
 
+	darling_service_fd_register(rv);
 	return rv;
 }

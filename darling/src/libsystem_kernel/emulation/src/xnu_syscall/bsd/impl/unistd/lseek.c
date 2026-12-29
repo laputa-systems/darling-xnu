@@ -1,11 +1,15 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/lseek.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
 long long sys_lseek(int fd, long long offset, int whence)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	long long ret;
 
 	// Darwin's SEEK_HOLE is 3 and its SEEK_DATA 4; Linux has them the other way round

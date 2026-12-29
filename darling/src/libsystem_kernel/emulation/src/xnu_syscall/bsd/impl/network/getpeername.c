@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/duct.h>
@@ -14,6 +15,9 @@ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
 
 long sys_getpeername(int fd, void* asa, int* socklen)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct sockaddr_fixup* fixed;
 	int capacity = *socklen;

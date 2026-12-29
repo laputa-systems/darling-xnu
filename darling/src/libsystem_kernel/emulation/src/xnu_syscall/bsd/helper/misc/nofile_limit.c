@@ -20,20 +20,24 @@
 // The guest's RLIMIT_NOFILE.
 //
 // Besides the guest's descriptors, a Darling process holds descriptors that
-// belong to Darling itself: each thread's darlingserver RPC socket, which
-// mldr places just below the Linux soft limit (see mldr's socket_bitmap).
-// mldr raises that limit when a process starts, so that the sockets sit
-// above the guest's own descriptors. Linux refuses to create a descriptor at or above its
-// soft limit, and nothing can move one there either, so once the Linux limit
-// is lowered, threads created afterwards (and the child of a fork) can't get
-// a socket. A Darwin kernel doesn't count its own resources against the
-// process's descriptor limit, so lowering RLIMIT_NOFILE must not affect them.
+// belong to Darling itself: each thread's darlingserver RPC socket and the
+// other internal descriptors (see common/internal_fd.h), which mldr and
+// darling_internal_fd() place in the internal range from DARLING_INTERNAL_FD_BASE
+// (10240, the guest's OPEN_MAX) up to the Linux soft limit mldr raises
+// (16384). Linux refuses to create a descriptor at or above its soft limit,
+// and nothing can move one there either, so once the Linux limit is lowered,
+// threads created afterwards (and the child of a fork) can't get a socket. A
+// Darwin kernel doesn't count its own resources against the process's
+// descriptor limit, so lowering RLIMIT_NOFILE must not affect them.
 //
 // Therefore the guest's setrlimit never lowers the Linux limit. Once the guest
 // sets RLIMIT_NOFILE, its (Darwin) values are kept here, getrlimit and
 // getdtablesize report them, and the calls that create descriptors enforce the
 // soft limit with Darwin's errors (EMFILE, or EBADF/EINVAL for dup2/F_DUPFD
-// targets). execve passes the values on to mldr, which hands them back to the
+// targets). The program's descriptor space also always ends at
+// DARLING_INTERNAL_FD_BASE: a descriptor number at or above it is never the
+// program's, whether or not the program has called setrlimit.
+// execve passes the values on to mldr, which hands them back to the
 // new image (elfcalls inherited_nofile_limit). The first Darling process of
 // a tree gets the Linux limit it was started with from mldr the same way, so
 // that the raised Linux limit is not what the guest sees. Only without such
@@ -41,6 +45,7 @@
 // reported capped at OPEN_MAX.
 
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #include <sys/errno.h>
 #include <stddef.h>
@@ -229,6 +234,11 @@ out:
 int nofile_limit_exceeded(int fd)
 {
 	int limit;
+
+	// Darling's own descriptors start at DARLING_INTERNAL_FD_BASE, which is the
+	// guest's OPEN_MAX: no descriptor number from there up can be the program's.
+	if (darling_fd_is_internal(fd))
+		return 1;
 
 	nofile_init();
 	limit = __atomic_load_n(&nofile_enforced, __ATOMIC_RELAXED);

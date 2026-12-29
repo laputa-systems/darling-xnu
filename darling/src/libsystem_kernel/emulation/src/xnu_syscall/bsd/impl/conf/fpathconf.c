@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/stat/fstat.h>
@@ -147,6 +148,9 @@ static int fd_is_anonymous_pipe(int fd)
 
 long sys_fpathconf(int fd, int name)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	darling_stat64_t st;
 	long ret = sys_fstat64(fd, &st);
 	unsigned int mode;

@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/network/listen.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
@@ -8,6 +9,9 @@ void __attribute__((weak)) __attribute__((visibility("default"))) __darling_kque
 
 long sys_listen(int fd, int backlog)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 
 #ifdef __NR_socketcall

@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <sys/errno.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/iovec.h>
@@ -37,6 +38,9 @@ long sys_sendmsg_nocancel(int socket, const struct bsd_msghdr* msg, int flags)
 
 static long sys_sendmsg_common(int socket, const struct bsd_msghdr* msg, int flags, bool cancelable)
 {
+	socket = darling_fd_service_lookup(socket);
+	if (socket < 0)
+		return socket;
 	int ret, linux_flags;
 	uintptr_t interruptions = sigexc_interruptions();
 	int dir_fd = -1;

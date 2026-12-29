@@ -22,6 +22,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/network/getsockopt.h>
 #include <darling/emulation/conversion/network/recvmsg.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -257,8 +258,21 @@ long cmsg_bsd_to_linux_size(const void* bsd_control, size_t bsd_len)
 			case LOOKUP_DROP:
 				break;
 			case LOOKUP_MAPPED:
-				if (m->kind == KIND_FDS && (dlen % sizeof(int)) != 0)
-					return -EINVAL;
+				if (m->kind == KIND_FDS)
+				{
+					if ((dlen % sizeof(int)) != 0)
+						return -EINVAL;
+					// the descriptors a program passes are its own, never
+					// one of Darling's internal ones
+					size_t nfds = dlen / sizeof(int);
+					for (size_t i = 0; i < nfds; i++)
+					{
+						int fd;
+						memcpy(&fd, p + off + BSD_HDR_LEN + i * sizeof(int), sizeof(int));
+						if (fd < 0 || fd >= DARLING_INTERNAL_FD_BASE)
+							return -EBADF;
+					}
+				}
 				// fall through
 			case LOOKUP_PASS:
 				out += LINUX_CMSG_SPACE(dlen);

@@ -30,6 +30,7 @@
 #include <libsimple/lock.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/signal/duct_signals.h>
@@ -138,6 +139,9 @@ LINUX_ABI_END
 // aio_validate: the descriptor is open for the access op needs (EBADF) and is not a pipe or socket (ESPIPE)
 static int fd_check(int fd, enum op op)
 {
+	// a descriptor of the program, not one of Darling's own
+	if (darling_fd_lookup(fd) < 0)
+		return EBADF;
 	long fl = LINUX_SYSCALL(__NR_fcntl, fd, LINUX_F_GETFL, 0);
 	if (fl < 0 || (fl & LINUX_O_PATH))
 		return EBADF;

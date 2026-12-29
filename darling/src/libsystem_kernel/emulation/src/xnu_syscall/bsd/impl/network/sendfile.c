@@ -5,6 +5,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
@@ -98,6 +99,8 @@ long sys_sendfile(int fd, int socket, long long offset, long long* nbytes,
 
 	CANCELATION_POINT();
 
+	fd = darling_fd_lookup(fd);
+	socket = darling_fd_lookup(socket);
 	if (fd < 0 || socket < 0)
 		return -EBADF;
 	if (nbytes == NULL || offset < 0 || flags != 0)

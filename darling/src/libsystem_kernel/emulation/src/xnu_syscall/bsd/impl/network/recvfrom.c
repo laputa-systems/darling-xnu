@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/network/duct.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -31,6 +32,9 @@ long sys_recvfrom_nocancel(int fd, void* buf, unsigned long len,
 static long sys_recvfrom_common(int fd, void* buf, unsigned long len,
 		int flags, void* from, int* socklen, bool cancelable)
 {
+	fd = darling_fd_service_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret, linux_flags;
 	struct sockaddr_fixup* fixed;
 	int capacity = (from != NULL && socklen != NULL) ? *socklen : 0;

@@ -1,11 +1,15 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/fchown.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
 long sys_fchown(int fd, int uid, int gid)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 #if 0
 	int ret;
 

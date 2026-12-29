@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/close.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
@@ -24,6 +25,14 @@ long sys_close(int fd)
 long sys_close_nocancel(int fd)
 {
 	int ret;
+
+	// Darling's own descriptors are not the program's: it cannot close them.
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
+
+	// a number whose service descriptor (if any) is being closed stops being one
+	darling_service_fd_forget(fd);
 
 	if (guard_table_check(fd, guard_flag_prevent_close)) {
 		// we should crash, actually.
@@ -63,6 +72,8 @@ long close_internal(int fd)
 	nosigpipe_close(fd);
 	route_socket_close(fd);
 	fd_confined_close(fd);
+	// a closed service descriptor number can be reused by a new one
+	darling_service_fd_forget(fd);
 
 	ret = LINUX_SYSCALL1(__NR_close, fd);
 	if (ret < 0)

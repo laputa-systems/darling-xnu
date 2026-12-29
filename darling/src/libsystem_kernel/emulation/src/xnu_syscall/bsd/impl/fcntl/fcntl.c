@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/conversion/fcntl/fcntl.h>
@@ -395,6 +396,32 @@ static long sys_fcntl_common(int fd, int cmd, long arg, bool cancelable)
 {
 	int ret, linux_cmd = cmd_bsd_to_linux(cmd);
 	long original_arg = arg;
+
+	// The program's descriptors end at DARLING_INTERNAL_FD_BASE. libkqueue
+	// (Darwin code inside the process) sets close-on-exec and non-blocking on
+	// the service descriptors it created for itself through fcntl, so those
+	// two requests are honoured on an internal service descriptor when that
+	// is all they ask; nothing about an internal descriptor is ever reported
+	// and every other request on one is EBADF.
+	if (darling_fd_is_internal(fd))
+	{
+		if (cmd == F_SETFD && darling_fd_is_service(fd) && (arg & ~(long) FD_CLOEXEC) == 0 && (arg & FD_CLOEXEC) != 0)
+			return 0;
+		if (cmd == F_SETFL && darling_fd_is_service(fd) && arg == BSD_O_NONBLOCK)
+		{
+#ifdef __NR_fcntl64
+			ret = LINUX_SYSCALL(__NR_fcntl64, fd, LINUX_F_SETFL, LINUX_O_NONBLOCK);
+#else
+			ret = LINUX_SYSCALL(__NR_fcntl, fd, LINUX_F_SETFL, LINUX_O_NONBLOCK);
+#endif
+			return ret < 0 ? errno_linux_to_bsd(ret) : 0;
+		}
+		return -EBADF;
+	}
+
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 
 	switch (cmd)
 	{

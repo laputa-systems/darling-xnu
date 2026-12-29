@@ -1,4 +1,5 @@
 #include <darling/emulation/linux_premigration/ext/sys/signalfd.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/fcntl.h>
 #include <darling/emulation/conversion/errno.h>
@@ -40,5 +41,6 @@ int signalfd (int __fd, const sigset_t *__mask, int __flags)
 		return -1;
 	}
 
+	darling_service_fd_register(rv);
 	return rv;
 }

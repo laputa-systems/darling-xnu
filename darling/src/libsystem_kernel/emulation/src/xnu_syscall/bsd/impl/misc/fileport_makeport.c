@@ -3,6 +3,7 @@
 #include <sys/fcntl.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/fcntl.h>
 
@@ -10,6 +11,9 @@
 
 long sys_fileport_makeport(int fd, int* port)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	uint32_t port_name = 0;
 	int ret;
 

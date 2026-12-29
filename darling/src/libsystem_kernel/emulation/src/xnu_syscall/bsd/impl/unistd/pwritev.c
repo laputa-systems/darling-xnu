@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/pwritev.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/iovec.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -21,6 +22,9 @@ long sys_pwritev_nocancel(int fd, struct iovec* iovp, unsigned int len, long lon
 
 static long sys_pwritev_common(int fd, struct iovec* iovp, unsigned int len, long long ofs, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	long ret;
 
 	struct linux_iovec_copy copy;

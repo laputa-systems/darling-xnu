@@ -15,6 +15,7 @@
 #endif
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/fcntl.h>
@@ -346,17 +347,32 @@ long sys_kevent_qos(int	kq, const struct kevent_qos_s *changelist, int nchanges,
 	if ((kq == -1) != workq)
 		return -EINVAL;
 
+	if (kq != -1)
+	{
+		kq = darling_fd_service_lookup(kq);
+		if (kq < 0)
+			return kq;
+	}
+
 	if (workq && __atomic_load_n(&default_kq, __ATOMIC_ACQUIRE) == -1)
 	{
 		int expected = -1;
-		int new_kq = sys_kqueue();
+		// the workqueue's kqueue is Darling's own, not a descriptor the
+		// program has (libkqueue's internal kqueue)
+		extern int __darling_kqueue_internal(void) __attribute__((weak));
+		extern int kqueue_close(int fd) __attribute__((weak_import));
+		int new_kq = (&__darling_kqueue_internal != NULL) ? __darling_kqueue_internal() : sys_kqueue();
 
 		if (new_kq < 0)
 			return new_kq;
-		sys_fcntl_nocancel(new_kq, F_SETFD, FD_CLOEXEC);
+		if (!darling_fd_is_internal(new_kq))
+			sys_fcntl_nocancel(new_kq, F_SETFD, FD_CLOEXEC);
 		// Threads racing here must all end up on the same kqueue
 		if (!__atomic_compare_exchange_n(&default_kq, &expected, new_kq, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-			sys_close_nocancel(new_kq);
+		{
+			if (&kqueue_close == NULL || !kqueue_close(new_kq))
+				close_internal(new_kq);
+		}
 	}
 
 	if (workq)

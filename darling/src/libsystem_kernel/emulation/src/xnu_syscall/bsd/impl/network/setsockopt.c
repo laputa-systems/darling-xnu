@@ -6,6 +6,7 @@
 
 #include <darling/emulation/xnu_syscall/bsd/impl/network/getsockopt.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/network/getsockopt.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -28,6 +29,9 @@ static long check_socket(int fd)
 
 long sys_setsockopt(int fd, int level, int optname, const void* optval, int optlen)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret, linux_level, linux_optname;
 	char buf[100];
 

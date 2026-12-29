@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/conversion/errno.h>
@@ -184,6 +185,7 @@ static bool fsgetpath_from_descriptors(struct fsgetpath_query* q)
 	dfd = sys_open_nocancel("/proc/self/fd", BSD_O_RDONLY | BSD_O_DIRECTORY, 0);
 	if (dfd < 0)
 		return false;
+	dfd = darling_internal_fd((int) dfd);
 
 	while (!found && (len = LINUX_SYSCALL(__NR_getdents64, dfd, dirents, sizeof(dirents))) > 0)
 	{
@@ -200,7 +202,8 @@ static bool fsgetpath_from_descriptors(struct fsgetpath_query* q)
 				continue;
 
 			fd = __simple_atoi(de->d_name, NULL);
-			if (fd == dfd || sys_fstat64(fd, &st) < 0 || !fsgetpath_matches(q, &st))
+			// Darling's own descriptors are not the program's objects
+			if (fd == dfd || darling_fd_is_internal(fd) || sys_fstat64(fd, &st) < 0 || !fsgetpath_matches(q, &st))
 				continue;
 
 			args.fd = fd;

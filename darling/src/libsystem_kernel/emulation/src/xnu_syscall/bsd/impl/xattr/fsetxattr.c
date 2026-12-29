@@ -3,11 +3,15 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/xattr/xattr_store.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 
 long sys_fsetxattr(int fd, const char* name, const void* value,
 		unsigned long size, unsigned int pos, int options)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	struct xattr_target target;
 
 	target.fd = fd;
