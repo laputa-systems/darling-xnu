@@ -15,10 +15,18 @@ struct ppoll_timespec {
     long    tv_nsec;        /* nanoseconds */
 };
 
+#define LINUX_POLLIN 0x0001
+#define LINUX_POLLOUT 0x0004
 #define LINUX_POLLERR 0x0008
 #define LINUX_POLLHUP 0x0010
-#define LINUX_POLLOUT 0x0004
+#define LINUX_POLLRDNORM 0x0040
 #define LINUX_PIPEFS_MAGIC 0x50495045
+#define LINUX_FIONREAD 0x541B
+#define LINUX_F_GETPIPE_SZ 1032
+#define LINUX_F_GETFL 3
+#define LINUX_O_ACCMODE 3
+#define LINUX_O_RDONLY 0
+#define LINUX_O_WRONLY 1
 
 static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, bool cancelable);
 
@@ -52,26 +60,75 @@ static int fd_is_named_fifo(int fd)
 	return sfs.f_type != LINUX_PIPEFS_MAGIC;
 }
 
-// Darwin's poll reports neither a hangup nor an error on a named FIFO: a reader whose last writer closed
-// reports nothing (select() still reports it readable, as Linux does), and a FIFO descriptor is always
-// writable, whichever end it is. Linux reports POLLHUP on the reader, POLLERR on a writer whose last
-// reader closed, and never POLLOUT on the read end. Other descriptors (pipes, sockets) keep Linux's bits.
+// Bytes buffered in a named FIFO: both ends of the FIFO report the same count (one Linux pipe).
+static int fifo_buffered(int fd)
+{
+	int buffered = -1;
+
+	if (LINUX_SYSCALL(__NR_ioctl, fd, LINUX_FIONREAD, &buffered) < 0)
+		return -1;
+	return buffered;
+}
+
+// Whether a named FIFO's shared buffer has room: its byte capacity (F_GETPIPE_SZ) exceeds what is
+// buffered. Linux accounts for a pipe ring in pages, so a buffer of many tiny messages can be full
+// while fewer bytes than the capacity are held; this only feeds the read end's POLLOUT, which Linux
+// never reports and which cannot be observed from the buffer otherwise.
+static int fifo_has_room(int fd)
+{
+	long capacity = LINUX_SYSCALL(__NR_fcntl, fd, LINUX_F_GETPIPE_SZ, 0);
+	int buffered = fifo_buffered(fd);
+
+	if (capacity <= 0 || buffered < 0)
+		return 0;
+	return buffered < capacity;
+}
+
+// Darwin's poll reports a named FIFO's readiness from its shared buffer, identically on either end:
+// POLLIN while data is buffered, POLLOUT while the buffer has room, and never POLLHUP or POLLERR (a
+// reader whose last writer closed reports nothing for POLLIN and select() still reports it readable;
+// a write end whose readers closed is still not writable while the buffer is full). Linux reports
+// POLLIN and POLLHUP on the read end, POLLOUT while the buffer has room and POLLERR on the write end,
+// and each end sees only its own direction. Keep the kernel's bits for the descriptor's direction,
+// clear the hangup and error bits, and add the missing direction where the Darwin oracle has it.
+// Other descriptors (pipes, sockets) keep Linux's bits.
 static void poll_fifo_fixup(struct pollfd* fds, unsigned int nfds)
 {
 	unsigned int i;
 
 	for (i = 0; i < nfds; i++) {
 		short revents = fds[i].revents;
+		short events = fds[i].events;
+		long flags;
 
 		if (fds[i].fd < 0)
 			continue;
-		if ((revents & (LINUX_POLLERR | LINUX_POLLHUP)) == 0 && (fds[i].events & LINUX_POLLOUT) == 0)
+		if ((revents & (LINUX_POLLERR | LINUX_POLLHUP)) == 0
+				&& (events & (LINUX_POLLIN | LINUX_POLLOUT)) == 0)
 			continue;
 		if (!fd_is_named_fifo(fds[i].fd))
 			continue;
-		fds[i].revents &= ~(LINUX_POLLERR | LINUX_POLLHUP);
-		if (fds[i].events & LINUX_POLLOUT)
-			fds[i].revents |= LINUX_POLLOUT;
+
+		fds[i].revents = revents & ~(LINUX_POLLERR | LINUX_POLLHUP);
+		flags = LINUX_SYSCALL(__NR_fcntl, fds[i].fd, LINUX_F_GETFL, 0);
+		if (flags < 0)
+			continue;
+		switch (flags & LINUX_O_ACCMODE) {
+		case LINUX_O_RDONLY:
+			// Darwin: a named FIFO read end is writable while the shared buffer has room.
+			if ((events & LINUX_POLLOUT) && !(fds[i].revents & LINUX_POLLOUT) && fifo_has_room(fds[i].fd))
+				fds[i].revents |= LINUX_POLLOUT;
+			break;
+		case LINUX_O_WRONLY:
+			// Darwin: a named FIFO write end is readable while data is buffered.
+			if ((events & (LINUX_POLLIN | LINUX_POLLRDNORM)) && !(fds[i].revents & (LINUX_POLLIN | LINUX_POLLRDNORM))
+					&& fifo_buffered(fds[i].fd) > 0)
+				fds[i].revents |= events & (LINUX_POLLIN | LINUX_POLLRDNORM);
+			break;
+		default:
+			// O_RDWR already sees both directions from the kernel.
+			break;
+		}
 	}
 }
 
@@ -98,7 +155,7 @@ static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, 
 	if (ret < 0)
 		return errno_linux_to_bsd(ret);
 
-	// A FIFO read end becomes ready only through the fixup (POLLOUT), so the count is recomputed.
+	// The FIFO fixup can add or clear bits, so the count of ready descriptors is recomputed.
 	poll_fifo_fixup(fds, nfds);
 	if (fds != NULL && nfds > 0) {
 		unsigned int i;
