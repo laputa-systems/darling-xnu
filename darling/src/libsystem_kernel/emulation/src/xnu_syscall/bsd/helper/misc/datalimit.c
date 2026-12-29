@@ -259,6 +259,7 @@ static unsigned long long datalimit_virtual_size(void)
 		value = value * 10 + (unsigned long long)(*p - '0');
 		p++;
 	}
+	__simple_fprintf(2, "DLDBG vsize_parse n=%d value=%llu line=%.80s\n", n, value, buf);
 	return value;
 }
 
@@ -346,6 +347,8 @@ long datalimit_map_check(uintptr_t address, unsigned long len, int fixed)
 	if (vsize == 0)
 		return 0;
 
+	__simple_fprintf(2, "DLDBG map_check cur=%llu vsize=%llu len=%lu fixed=%d\n", cur, vsize, len, fixed);
+
 	// A mapping placed anywhere grows the map by len bytes; XNU fails it
 	// when the resulting map size exceeds data_limit (equality is allowed).
 	if (vsize <= cur && len <= cur - vsize)
@@ -379,5 +382,6 @@ int datalimit_growth_exceeded(void)
 		return 0;
 
 	vsize = datalimit_virtual_size();
+	__simple_fprintf(2, "DLDBG growth cur=%llu vsize=%llu exceeded=%d\n", cur, vsize, vsize != 0 && vsize > cur);
 	return vsize != 0 && vsize > cur;
 }
