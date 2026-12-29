@@ -148,6 +148,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/misc/fstore_passthrough.c
 	src/xnu_syscall/bsd/helper/misc/binpref.c
 	src/xnu_syscall/bsd/helper/misc/nofile_limit.c
+	src/xnu_syscall/bsd/helper/misc/datalimit.c
 	src/xnu_syscall/bsd/helper/misc/fd_confined.c
 	src/xnu_syscall/bsd/helper/misc/posix_ipc_name.c
 	src/xnu_syscall/bsd/helper/misc/host_platform.c

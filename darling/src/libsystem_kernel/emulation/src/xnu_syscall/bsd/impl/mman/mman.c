@@ -11,6 +11,7 @@
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 #include <darlingserver/rpc.h>
 
 /* maximum protection, as XNU keeps it per map entry.
@@ -540,6 +541,15 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 		start = (void*)DARWIN_ARM64_MMAP_MIN;
 #endif
 
+	// XNU's vm_map_enter() fails a mapping that would grow the VM map past
+	// the guest's RLIMIT_DATA soft limit (KERN_NO_SPACE -> ENOMEM); the
+	// host's own limit is left to the host. See datalimit.c.
+	if (datalimit_map_check((uintptr_t)start, len, (flags & MAP_FIXED) != 0) != 0) {
+		if (shared_anonymous_fd >= 0)
+			LINUX_SYSCALL(__NR_close, shared_anonymous_fd);
+		return (void*)(long)-ENOMEM;
+	}
+
 #ifdef __NR_mmap2
 #ifdef __i386__
 	linux_flags |= LINUX_MAP_32BIT;
@@ -562,6 +572,13 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 		if (shared_anonymous_fd >= 0)
 			LINUX_SYSCALL(__NR_close, shared_anonymous_fd);
 		ret = (void*)(long) errno_linux_to_bsd((int) ret);
+	} else if (!(flags & MAP_FIXED) && datalimit_growth_exceeded()) {
+		// Another thread's mapping slipped in between the check above and
+		// this one; undo ours so the VM map stays within the guest's limit.
+		LINUX_SYSCALL2(__NR_munmap, ret, len);
+		if (shared_anonymous_fd >= 0)
+			LINUX_SYSCALL(__NR_close, shared_anonymous_fd);
+		ret = (void*)(long) -ENOMEM;
 	} else if (shared_anonymous_fd >= 0) {
 		if (flags & MAP_FIXED)
 			forget_shared_memory(ret, shared_anonymous_size);

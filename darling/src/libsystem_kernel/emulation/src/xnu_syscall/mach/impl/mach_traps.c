@@ -19,6 +19,7 @@
 #include <darling/emulation/linux_premigration/ext/mremap.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/linux_premigration/signal/sigexc.h>
 #include <darling/emulation/xnu_syscall/mach/impl/mach_sq.h>
@@ -671,6 +672,9 @@ kern_return_t _kernelrpc_mach_vm_map_trap_impl(
 	if ((flags >> 24) == VM_MEMORY_REALLOC) {
 		// Grow the mapping ending at *address in place. Linux only expands in place
 		// when the old range ends at the vma end, and old_addr must be page-aligned.
+		// XNU fails the growth with KERN_NO_SPACE past RLIMIT_DATA; see datalimit.c.
+		if (datalimit_map_check(0, size, 0) != 0)
+			return KERN_NO_SPACE;
 		addr = (void*)__linux_mremap(((char*)*address) - vm_page_size, vm_page_size, vm_page_size + size, 0, NULL);
 		if (addr == MAP_FAILED)
 			return KERN_FAILURE;
@@ -679,6 +683,9 @@ kern_return_t _kernelrpc_mach_vm_map_trap_impl(
 		return KERN_SUCCESS;
 	}
 	else {
+		// XNU's vm_map_enter() fails a mapping past RLIMIT_DATA with KERN_NO_SPACE.
+		if (datalimit_map_check((uintptr_t)*address, size, !(flags & VM_FLAGS_ANYWHERE)) != 0)
+			return KERN_NO_SPACE;
 		addr = mmap((void*)*address, size, prot, posix_flags, -1, 0);
 	}
 
@@ -716,6 +723,12 @@ kern_return_t _kernelrpc_mach_vm_map_trap_impl(
 			munmap((void*) (q + size), boundary - diff);
 		
 		addr = (void*) q;
+	}
+
+	if ((flags & VM_FLAGS_ANYWHERE) && datalimit_growth_exceeded()) {
+		// Another thread's mapping slipped in between the check above and this one.
+		munmap(addr, size);
+		return KERN_NO_SPACE;
 	}
 
 	*address = (uintptr_t)addr;

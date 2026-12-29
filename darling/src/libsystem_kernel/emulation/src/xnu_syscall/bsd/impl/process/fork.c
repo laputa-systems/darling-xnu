@@ -21,6 +21,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/close.h>
 #include <darling/emulation/common/guarded/table.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kqueue.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
@@ -157,6 +158,7 @@ long sys_fork(void)
 		// that should also take care of closing descriptors for any other threads.
 		guard_table_postfork_child();
 		nofile_limit_postfork_child();
+		datalimit_postfork_child();
 		bpf_device_postfork_child();
 		workq_postfork_child(forker_tid);
 #if defined(TEST) || !defined(VARIANT_DYLD)

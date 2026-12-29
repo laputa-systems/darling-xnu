@@ -7,6 +7,7 @@
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 
 long sys_setrlimit(unsigned int which, const struct xnu_rlimit* rlp)
 {
@@ -31,6 +32,11 @@ long sys_setrlimit(unsigned int which, const struct xnu_rlimit* rlp)
 	// Kept apart from the Linux limit, see nofile_limit.c.
 	if (which == LINUX_RLIMIT_NOFILE)
 		return nofile_limit_set(rlp);
+
+	// Kept apart from the Linux limit, see datalimit.c: the guest's Darwin
+	// values, with Darwin's checks (including the map size limit).
+	if (which == LINUX_RLIMIT_DATA)
+		return datalimit_set(rlp);
 
 	ret = LINUX_SYSCALL(__NR_prlimit64, 0, which, &lim, 0);
 	if (ret < 0)

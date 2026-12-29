@@ -37,6 +37,7 @@
 #include <darling/emulation/linux_premigration/elfcalls_wrapper.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/write.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/host_platform.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/binpref.h>
 
@@ -205,6 +206,7 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 	// must not be scoped to the block that fills them in
 	char mldr_lifetime_pipe_env[32] = { '\0' };
 	char mldr_nofile_env[48] = { '\0' };
+	char mldr_rlimit_data_env[80] = { '\0' };
 	char android_ld_env[3 * 4096] = { '\0' };
 	char mldr_bprefs_env[64] = { '\0' };
 	char mldr_execpath_env[4096 + sizeof("__mldr_execpath=")] = { '\0' };
@@ -491,6 +493,9 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 		// RLIMIT_NOFILE survives execve; mldr hands it to the new image
 		int have_nofile_env = nofile_limit_exec_env(mldr_nofile_env, sizeof(mldr_nofile_env) - 1);
 
+		// RLIMIT_DATA survives execve the same way
+		int have_rlimit_data_env = datalimit_exec_env(mldr_rlimit_data_env, sizeof(mldr_rlimit_data_env) - 1);
+
 		int add_android_ld = android_ld_library_path(android_ld_env, sizeof(android_ld_env), mldr_path, envp);
 
 		// A caller that gave no architecture preferences of its own (posix_spawn does, and then the entry is
@@ -524,6 +529,8 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 			modenvp[env_idx++] = android_ld_env;
 		if (have_nofile_env)
 			modenvp[env_idx++] = mldr_nofile_env;
+		if (have_rlimit_data_env)
+			modenvp[env_idx++] = mldr_rlimit_data_env;
 		if (add_bprefs)
 			modenvp[env_idx++] = mldr_bprefs_env;
 		if (add_process_path)
