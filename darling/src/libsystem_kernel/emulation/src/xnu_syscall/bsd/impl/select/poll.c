@@ -152,7 +152,9 @@ static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, 
 
 	if (fds != NULL) {
 		for (i = 0; i < nfds; i++) {
-			if ((unsigned int) fds[i].fd >= DARLING_INTERNAL_FD_BASE)
+			// negative entries are the caller's ignored slots (Darwin leaves revents 0 and
+			// does not count them); only Darling's internal range is hidden
+			if (fds[i].fd >= DARLING_INTERNAL_FD_BASE)
 				hidden++;
 		}
 	}
@@ -167,7 +169,7 @@ static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, 
 		}
 		for (i = 0; i < nfds; i++) {
 			saved[i] = fds[i].fd;
-			if ((unsigned int) fds[i].fd >= DARLING_INTERNAL_FD_BASE)
+			if (fds[i].fd >= DARLING_INTERNAL_FD_BASE)
 				fds[i].fd = -1;
 		}
 	}
@@ -204,7 +206,7 @@ static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, 
 	if (hidden > 0) {
 		for (i = 0; i < nfds; i++) {
 			fds[i].fd = saved[i];
-			if ((unsigned int) saved[i] >= DARLING_INTERNAL_FD_BASE)
+			if (saved[i] >= DARLING_INTERNAL_FD_BASE)
 				fds[i].revents = LINUX_POLLNVAL;
 		}
 		if (saved_map != NULL)
