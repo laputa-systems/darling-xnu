@@ -262,6 +262,29 @@ static unsigned long long datalimit_virtual_size(void)
 	return value;
 }
 
+static unsigned long long datalimit_parse_hex(const char** pp)
+{
+	const char* p = *pp;
+	unsigned long long value = 0;
+	char c;
+
+	while ((c = *p) != '\0') {
+		unsigned digit;
+		if (c >= '0' && c <= '9')
+			digit = (unsigned)(c - '0');
+		else if (c >= 'a' && c <= 'f')
+			digit = (unsigned)(c - 'a' + 10);
+		else if (c >= 'A' && c <= 'F')
+			digit = (unsigned)(c - 'A' + 10);
+		else
+			break;
+		value = value * 16 + digit;
+		p++;
+	}
+	*pp = p;
+	return value;
+}
+
 // Bytes of [address, end) currently mapped according to /proc/self/maps.
 static unsigned long long datalimit_mapped_bytes(unsigned long long address, unsigned long long end)
 {
@@ -270,7 +293,6 @@ static unsigned long long datalimit_mapped_bytes(unsigned long long address, uns
 	char buf[4096];
 	char line[512];
 	size_t line_len = 0;
-	int overflow = 0;
 	int n;
 
 	fd = LINUX_SYSCALL(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/maps",
@@ -282,35 +304,25 @@ static unsigned long long datalimit_mapped_bytes(unsigned long long address, uns
 		for (int i = 0; i < n; i++) {
 			char c = buf[i];
 			if (c == '\n') {
-				if (!overflow) {
-					line[line_len] = '\0';
-					unsigned long long start = 0, stop = 0;
-					char* p = line;
-					if (*p != '\0') {
-						while (*p >= '0' && *p <= '9') start = start * 16 + (unsigned long long)(*p++ - '0');
-						while (*p >= 'a' && *p <= 'f') start = start * 16 + (unsigned long long)(*p++ - 'a' + 10);
-						while (*p >= 'A' && *p <= 'F') start = start * 16 + (unsigned long long)(*p++ - 'A' + 10);
-						if (*p == '-') {
-							p++;
-							while (*p >= '0' && *p <= '9') stop = stop * 16 + (unsigned long long)(*p++ - '0');
-							while (*p >= 'a' && *p <= 'f') stop = stop * 16 + (unsigned long long)(*p++ - 'a' + 10);
-							while (*p >= 'A' && *p <= 'F') stop = stop * 16 + (unsigned long long)(*p++ - 'A' + 10);
-							if (stop > address && start < end) {
-								unsigned long long lo = start > address ? start : address;
-								unsigned long long hi = stop < end ? stop : end;
-								if (hi > lo)
-									mapped += hi - lo;
-							}
-						}
+				// The address range is at the start of the line and is
+				// all that is parsed; a long path name past the buffer
+				// does not hide it.
+				line[line_len] = '\0';
+				const char* p = line;
+				unsigned long long start = datalimit_parse_hex(&p);
+				if (*p == '-') {
+					p++;
+					unsigned long long stop = datalimit_parse_hex(&p);
+					if (stop > address && start < end) {
+						unsigned long long lo = start > address ? start : address;
+						unsigned long long hi = stop < end ? stop : end;
+						if (hi > lo)
+							mapped += hi - lo;
 					}
 				}
 				line_len = 0;
-				overflow = 0;
-			} else if (!overflow) {
-				if (line_len + 1 < sizeof(line))
-					line[line_len++] = c;
-				else
-					overflow = 1;
+			} else if (line_len + 1 < sizeof(line)) {
+				line[line_len++] = c;
 			}
 		}
 	}
