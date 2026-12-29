@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/network/duct.h>
@@ -74,6 +75,9 @@ static int v6_wildcard(const struct sockaddr_fixup* a, int len)
 
 long sys_bind(int fd, const void* name, int socklen)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct sockaddr_fixup* fixed;
 

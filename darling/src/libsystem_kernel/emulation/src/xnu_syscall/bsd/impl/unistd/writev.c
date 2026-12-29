@@ -7,6 +7,7 @@
 #include <sys/uio.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/iovec.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -74,6 +75,9 @@ long iovec_write_rest(int fd, const struct iovec* iov, long count, long done, in
 
 static long sys_writev_common(int fd, struct iovec* iovp, unsigned int len, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	uintptr_t interruptions = sigexc_interruptions();
 

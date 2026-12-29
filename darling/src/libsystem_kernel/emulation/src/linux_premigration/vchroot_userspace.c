@@ -25,6 +25,9 @@
 #	define LINUX_ELOOP ELOOP
 #	define LINUX_EXDEV EXDEV
 #	define LINUX_ENAMETOOLONG ENAMETOOLONG
+#	define LINUX_EBADF EBADF
+// DARLING_INTERNAL_FD_BASE of common/internal_fd.h (the emulation headers are not part of this standalone test)
+#	define DARLING_INTERNAL_FD_BASE 10240
 
 #	define LINUX_S_IFMT S_IFMT
 #	define LINUX_S_IFLNK S_IFLNK
@@ -60,6 +63,7 @@ static locale_t vch_c_locale(void)
 #	include <darling/emulation/conversion/stat/common.h>
 #	include <darling/emulation/xnu_syscall/bsd/impl/dirent/getdirentries.h>
 #	include <darling/emulation/conversion/common_at.h>
+#	include <darling/emulation/common/internal_fd.h>
 
 #include <darlingserver/rpc.h>
 
@@ -799,7 +803,7 @@ static void init_vchroot_path(void)
 #define VCH_RESOLVE_IN_ROOT 0x10
 #define VCH_FALLBACK (-100000)
 #define VCH_F_DUPFD_CLOEXEC 1030
-#define VCH_HIGH_FD 1000
+#define VCH_HIGH_FD DARLING_INTERNAL_FD_BASE
 LINUX_ABI_BEGIN
 struct vch_open_how { unsigned long long flags, mode, resolve; };
 LINUX_ABI_END
@@ -822,9 +826,9 @@ static int vch_prefix_fd_get(void)
 		LINUX_SYSCALL(__NR_close, fd);
 		return -1;
 	}
-	// The descriptor stays open for the life of the process. Keep it out of the low numbers, where the guest expects
-	// open() to hand out the lowest free one. A process whose descriptor limit does not reach this high gets no fast
-	// path.
+	// The descriptor stays open for the life of the process. Keep it in Darling's internal range: the numbers below
+	// DARLING_INTERNAL_FD_BASE belong to the program, which must never see or reach this one. A process whose
+	// descriptor limit does not reach the internal range gets no fast path.
 	int high = LINUX_SYSCALL(__NR_fcntl, fd, VCH_F_DUPFD_CLOEXEC, VCH_HIGH_FD);
 	LINUX_SYSCALL(__NR_close, fd);
 	if (high < 0)
@@ -1003,10 +1007,60 @@ static bool vchroot_fast(struct context* ctxt, const char* input_path, int* out_
 }
 
 
+// Whether the path relative to the current root (as the walk has resolved it) names a descriptor entry of an fd
+// listing directory in Darling's internal descriptor range: /proc/<id>/fd/<n>, /proc/<id>/fdinfo/<n> or /dev/fd/<n>.
+// Such an entry does not exist for the program (the internal descriptors are not its own).
+static bool vch_hides_internal_fd(const char* path)
+{
+	if (path[0] != '/')
+		return false;
+
+	const char* number;
+	if (strncmp(path, "/dev/fd/", 8) == 0)
+		number = path + 8;
+	else if (strncmp(path, "/proc/", 6) == 0)
+	{
+		const char* p = path + 6;
+		if (*p == '\0' || *p == '/')
+			return false;
+		while (*p != '\0' && *p != '/')
+			p++;
+		if (*p != '/')
+			return false;
+		p++;
+		if (strncmp(p, "fd/", 3) == 0)
+			number = p + 3;
+		else if (strncmp(p, "fdinfo/", 7) == 0)
+			number = p + 7;
+		else
+			return false;
+	}
+	else
+		return false;
+
+	unsigned long value = 0;
+	int digits = 0;
+	while (*number >= '0' && *number <= '9')
+	{
+		if (value <= 100000000ul)
+			value = value * 10 + (unsigned long) (*number - '0');
+		digits++;
+		number++;
+	}
+	if (digits == 0 || (*number != '\0' && *number != '/'))
+		return false;
+	return value >= DARLING_INTERNAL_FD_BASE;
+}
+
 // allow_fast false runs the component walk only; *used_fast (optional) tells whether the fast path produced the result
 static int vchroot_expand_ex(struct vchroot_expand_args* args, bool allow_fast, bool* used_fast)
 {
 	struct context ctxt;
+
+	// The descriptor a path syscall resolved its starting directory from comes from the program: a number in
+	// Darling's internal range (or any other negative number) is not one the program has.
+	if (args->dfd != LINUX_AT_FDCWD && (args->dfd < 0 || args->dfd >= DARLING_INTERNAL_FD_BASE))
+		return -LINUX_EBADF;
 
 #ifndef TEST
 	if (prefix_path_len == -1)
@@ -1094,6 +1148,10 @@ static int vchroot_expand_ex(struct vchroot_expand_args* args, bool allow_fast, 
 	else
 		strcpy(args->path, "/");
 	args->start_len = ctxt.start_len;
+
+	if (rv == 0 && ctxt.current_path_len >= ctxt.current_root_len &&
+		vch_hides_internal_fd(ctxt.current_path + ctxt.current_root_len))
+		return -LINUX_ENOENT;
 
 	return rv;
 }
@@ -1211,6 +1269,13 @@ static int vchroot_run(const char* input_path, struct context* ctxt)
 				ctxt->current_path_len += len;
 				ctxt->depth++;
 				ctxt->current_path[ctxt->current_path_len] = '\0';
+
+				// A descriptor entry of an fd listing directory in Darling's internal range is not
+				// the program's: it does not exist, before the lookup can follow the procfs link.
+				if (len > 0 && input_path[0] >= '0' && input_path[0] <= '9' &&
+					ctxt->current_path_len >= ctxt->current_root_len &&
+					vch_hides_internal_fd(ctxt->current_path + ctxt->current_root_len))
+					return -LINUX_ENOENT;
 
 				// Only analyze the last path component if we haven't had an unresolvent ENOENT before
 				if (!ctxt->unknown_component)
@@ -1444,6 +1509,9 @@ static bool vch_top_linked(const char* top, size_t len);
 
 int vchroot_fdpath(struct vchroot_fdpath_args* args)
 {
+	// a path syscall's descriptor argument: Darling's own descriptors are not the program's
+	if (args->fd < 0 || args->fd >= DARLING_INTERNAL_FD_BASE)
+		return -LINUX_EBADF;
 #ifndef TEST
 	if (prefix_path_len == -1)
 		init_vchroot_path();

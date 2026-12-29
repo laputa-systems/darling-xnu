@@ -4,11 +4,15 @@
 #include <sys/kauth.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
 long sys_fchmod_extended(int fd, int uid, int gid, int mode, void* xsec)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 
 	// fchmodx_np() passes these values for everything the caller did not set, for example with only an ACL.

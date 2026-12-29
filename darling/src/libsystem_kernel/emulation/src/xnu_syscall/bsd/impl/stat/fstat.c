@@ -4,6 +4,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/stat/birthtime.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/bsdflags.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
@@ -24,6 +25,9 @@ static void bpf_fstat_fixup(int fd, struct linux_stat* lstat)
 
 long sys_fstat(int fd, struct stat* stat)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct linux_stat lstat;
 
@@ -51,6 +55,9 @@ long sys_fstat(int fd, struct stat* stat)
 
 long sys_fstat64(int fd, darling_stat64_t* stat)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct linux_stat lstat;
 

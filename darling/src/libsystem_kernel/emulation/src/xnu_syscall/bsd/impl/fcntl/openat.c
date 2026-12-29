@@ -4,6 +4,7 @@
 
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/common/linux_abi.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/fcntl/open.h>
@@ -190,6 +191,9 @@ long sys_openat_dprotected_np(int fd, const char* path, int flags, int protectio
 		return -EINVAL;
 	}
 	struct linux_stat reference;
+	if (authfd != AUTH_OPEN_NOAUTHFD && (authfd < 0 || darling_fd_is_internal(authfd))) {
+		return -EBADF;
+	}
 	if (authfd != AUTH_OPEN_NOAUTHFD && host_file_stat(authfd, &reference) < 0) {
 		return -EBADF;
 	}

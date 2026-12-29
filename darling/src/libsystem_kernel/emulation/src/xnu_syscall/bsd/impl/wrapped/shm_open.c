@@ -7,7 +7,9 @@
 #include <darling/emulation/conversion/fcntl/open.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/posix_ipc_name.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/internal_fd.h>
 
 #include <elfcalls.h>
 
@@ -29,7 +31,7 @@ long sys_shm_open(const char* name, int oflag, int mode)
 	if (ret == -1)
 		ret = -errno_linux_to_bsd(elfcalls()->get_errno());
 
-	return ret;
+	return nofile_limit_check_new(ret);
 #else
 	return -ENOSYS;
 #endif

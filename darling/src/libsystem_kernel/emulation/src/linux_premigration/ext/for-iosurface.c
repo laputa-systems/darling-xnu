@@ -28,6 +28,7 @@
 #include <darling/emulation/conversion/fcntl/open.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/fcntl.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 
 #include <darlingserver/rpc.h>
 
@@ -38,8 +39,11 @@ static int to_bsd_error(int result) {
 
 // like XNU's descriptors for kernel objects, these are closed on exec
 static int received(int fd) {
-	if (fd >= 0)
-		sys_fcntl_nocancel(fd, F_SETFD, FD_CLOEXEC);
+	if (fd >= 0) {
+		fd = nofile_limit_check_new(fd);
+		if (fd >= 0)
+			sys_fcntl_nocancel(fd, F_SETFD, FD_CLOEXEC);
+	}
 	return fd;
 };
 

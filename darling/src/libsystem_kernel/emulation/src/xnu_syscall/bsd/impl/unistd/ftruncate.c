@@ -1,11 +1,15 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/ftruncate.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 
 long sys_ftruncate(int fd, long long length)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 
 #ifdef __NR_ftruncate64

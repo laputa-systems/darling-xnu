@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/time/utimes.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -10,6 +11,9 @@
 
 long sys_futimes(int fd, struct bsd_timeval* tv)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret;
 	struct linux_utimensat_timespec lts[2];
 

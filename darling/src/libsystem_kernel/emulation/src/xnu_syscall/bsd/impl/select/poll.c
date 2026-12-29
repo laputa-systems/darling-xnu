@@ -2,8 +2,11 @@
 
 #include <stddef.h>
 #include <sys/poll.h>
+#include <sys/mman.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/mman/mman.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
@@ -18,7 +21,13 @@ struct ppoll_timespec {
 #define LINUX_POLLERR 0x0008
 #define LINUX_POLLHUP 0x0010
 #define LINUX_POLLOUT 0x0004
+#define LINUX_POLLNVAL 0x0020
 #define LINUX_PIPEFS_MAGIC 0x50495045
+
+// Darwin's struct pollfd and Linux's have the same layout; an entry naming
+// Darling's own descriptor is not the program's: it is taken out of the
+// kernel's list (fd -1) and reported POLLNVAL afterwards, like any descriptor
+// that is not open.
 
 static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, bool cancelable);
 
@@ -78,6 +87,33 @@ static void poll_fifo_fixup(struct pollfd* fds, unsigned int nfds)
 static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, bool cancelable)
 {
 	int ret;
+	int saved_stack[64];
+	int* saved = saved_stack;
+	void* saved_map = NULL;
+	unsigned int hidden = 0;
+	unsigned int i;
+
+	if (fds != NULL) {
+		for (i = 0; i < nfds; i++) {
+			if ((unsigned int) fds[i].fd >= DARLING_INTERNAL_FD_BASE)
+				hidden++;
+		}
+	}
+
+	if (hidden > 0) {
+		unsigned long size = (unsigned long) nfds * sizeof(int);
+		if (nfds > sizeof(saved_stack) / sizeof(saved_stack[0])) {
+			saved_map = sys_mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+			if ((unsigned long) saved_map > -4096ul)
+				return -ENOMEM;
+			saved = saved_map;
+		}
+		for (i = 0; i < nfds; i++) {
+			saved[i] = fds[i].fd;
+			if ((unsigned int) fds[i].fd >= DARLING_INTERNAL_FD_BASE)
+				fds[i].fd = -1;
+		}
+	}
 
 	#if defined(__NR_poll)
 	if (timeout <= 0)
@@ -95,11 +131,28 @@ static long sys_poll_common(struct pollfd* fds, unsigned int nfds, int timeout, 
 		ret = pthread_syscall_restart(cancelable, (long) fds, nfds, (timeout < 0) ? 0 : (long) &timeout_ts, 0, 0, 0,
 				__NR_ppoll);
 	}
-	if (ret < 0)
-		return errno_linux_to_bsd(ret);
+	if (ret < 0) {
+		int error = errno_linux_to_bsd(ret);
+		if (hidden > 0) {
+			for (i = 0; i < nfds; i++)
+				fds[i].fd = saved[i];
+			if (saved_map != NULL)
+				sys_munmap(saved_map, (unsigned long) nfds * sizeof(int));
+		}
+		return error;
+	}
 
 	// A FIFO read end becomes ready only through the fixup (POLLOUT), so the count is recomputed.
 	poll_fifo_fixup(fds, nfds);
+	if (hidden > 0) {
+		for (i = 0; i < nfds; i++) {
+			fds[i].fd = saved[i];
+			if ((unsigned int) saved[i] >= DARLING_INTERNAL_FD_BASE)
+				fds[i].revents = LINUX_POLLNVAL;
+		}
+		if (saved_map != NULL)
+			sys_munmap(saved_map, (unsigned long) nfds * sizeof(int));
+	}
 	if (fds != NULL && nfds > 0) {
 		unsigned int i;
 

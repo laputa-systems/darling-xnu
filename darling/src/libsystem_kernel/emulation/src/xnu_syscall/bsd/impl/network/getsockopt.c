@@ -8,6 +8,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/network/getsockopt.h>
@@ -25,6 +26,9 @@ extern void* memcpy(void*, const void*, __SIZE_TYPE__);
 
 long sys_getsockopt(int fd, int level, int optname, void* optval, int* optlen)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	int ret, linux_level, linux_optname;
 
 	if (level == SYSPROTO_CONTROL) {

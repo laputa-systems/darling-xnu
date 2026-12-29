@@ -101,7 +101,8 @@ long sys_kqueue(void)
 		ret = -errno;
 	else if (nofile_limit_exceeded(ret)) {
 		// through libkqueue, which owns the descriptor
-		sys_close_nocancel(ret);
+		if (!kqueue_close(ret))
+			close_internal(ret);
 		ret = -EMFILE;
 	}
 	return ret;

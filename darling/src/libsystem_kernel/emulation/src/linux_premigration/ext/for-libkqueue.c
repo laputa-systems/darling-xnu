@@ -3,6 +3,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/network/getsockopt.h>
 #include <darling/emulation/conversion/signal/duct_signals.h>
@@ -20,20 +21,40 @@
 #define L_MSG_DONTWAIT 0x40
 #define L_MSG_NOSIGNAL 0x4000
 
+// The kqueue channels darlingserver passes over RPC are libkqueue's own
+// descriptors, not ones the program has: move them into Darling's internal
+// range before handing them to libkqueue, which reaches them through the C
+// library (send/recv/recvmsg and fcntl).
+static int kqchan_internal_fd(int status, int* out_socket) {
+	if (status >= 0 && out_socket != NULL) {
+		int fd = darling_internal_fd(*out_socket);
+		darling_service_fd_register(fd);
+		*out_socket = fd;
+	}
+	return status;
+};
+
 int _dserver_rpc_kqchan_mach_port_open_4libkqueue(uint32_t port_name, void* receive_buffer, uint64_t receive_buffer_size, uint64_t saved_filter_flags, int* out_socket) {
-	return dserver_rpc_kqchan_mach_port_open(port_name, receive_buffer, receive_buffer_size, saved_filter_flags, out_socket);
+	return kqchan_internal_fd(dserver_rpc_kqchan_mach_port_open(port_name, receive_buffer, receive_buffer_size, saved_filter_flags, out_socket), out_socket);
 };
 
 int _dserver_rpc_kqchan_proc_open_4libkqueue(int32_t pid, uint32_t flags, int* out_socket) {
-	return dserver_rpc_kqchan_proc_open(pid, flags, out_socket);
+	return kqchan_internal_fd(dserver_rpc_kqchan_proc_open(pid, flags, out_socket), out_socket);
 };
 
 int _dup_4libkqueue(int fd) {
 	int ret;
 
+	// libkqueue duplicates a watched descriptor (the ident of an EVFILT_READ/WRITE/VNODE knote);
+	// the ident is a number the program passed, so an internal one is not a descriptor to watch
+	if (darling_fd_is_internal(fd))
+		return -EBADF;
+
 	ret = LINUX_SYSCALL1(__NR_dup, fd);
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
+	else
+		darling_service_fd_register(ret);
 
 	return ret;
 };

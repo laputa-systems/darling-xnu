@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/pread.h>
 
 #include <darling/emulation/common/base.h>
+#include <darling/emulation/common/internal_fd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bsdthread/cancelable.h>
@@ -20,6 +21,9 @@ long sys_pread_nocancel(int fd, void* mem, size_t len, long long ofs)
 
 static long sys_pread_common(int fd, void* mem, size_t len, long long ofs, bool cancelable)
 {
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	long ret;
 
 	ret = LINUX_SYSCALL_C(cancelable, __NR_pread64, fd, mem, len, LL_ARG(ofs));

@@ -9,6 +9,7 @@
 
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/conversion/errno.h>
+#include <darling/emulation/common/internal_fd.h>
 
 extern int strcmp(const char* lhs, const char* rhs);
 extern void* memset(void* destination, int value, __SIZE_TYPE__ size);
@@ -45,6 +46,9 @@ long sys_getattrlistbulk(int fd, struct xnu_attrlist* alist, void* attribute_buf
 	long count = 0;
 	long entry_offset;
 
+	fd = darling_fd_lookup(fd);
+	if (fd < 0)
+		return fd;
 	if (alist == NULL || attribute_buffer == NULL)
 		return -EFAULT;
 	if (alist->bitmapcount != 5)
@@ -95,6 +99,11 @@ read_next_batch:
 			return -EIO;
 		cursor += entry->d_reclen;
 		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+			entry_offset = entry->d_off;
+			continue;
+		}
+		// a descriptor listing shows the program's descriptors only
+		if (darling_fd_entry_hidden(fd, entry->d_name)) {
 			entry_offset = entry->d_off;
 			continue;
 		}
