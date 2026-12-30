@@ -438,27 +438,28 @@ no_fork:
 							// if this FD is one that we're creating, don't set O_CLOEXEC on it
 							for (size_t j = 0; j < desc->file_actions->psfa_act_count; j++) {
 								const _psfa_action_t* act = &desc->file_actions->psfa_act_acts[j];
-								int maybe_fd = act->psfaa_filedes;
+								bool matched = false;
 
+								// Only these action types name a descriptor that stays open
+								// for the program. psfaa_filedes is not defined for
+								// PSFA_CHDIR (the slot is uninitialized memory, which
+								// may hold -1) and must not be tested here.
 								switch (act->psfaa_type) {
 									case PSFA_DUP2:
 									case PSFA_FILEPORT_DUP2:
-										maybe_fd = act->psfaa_dup2args.psfad_newfiledes;
-										// fall through
+										matched = fd == act->psfaa_dup2args.psfad_newfiledes;
+										break;
 
 									case PSFA_OPEN:
 									case PSFA_INHERIT:
-										if (fd == maybe_fd) {
-											maybe_fd = -1;
-										}
+										matched = fd == act->psfaa_filedes;
 										break;
 
 									default:
 										break;
 								}
 
-								// maybe_fd was set to -1, indicating the descriptors matched
-								if (maybe_fd == -1) {
+								if (matched) {
 									fd = -1;
 									break;
 								}
@@ -510,7 +511,31 @@ no_fork:
 
 				act = &desc->file_actions->psfa_act_acts[i];
 
-				if (act->psfaa_filedes == pipe[1] || ((act->psfaa_type == PSFA_DUP2 || act->psfaa_type == PSFA_FILEPORT_DUP2) && act->psfaa_dup2args.psfad_newfiledes == pipe[1]))
+				// Referenced by a descriptor the action reads, writes or keeps, so it
+				// must not name the spawn status pipe. psfaa_filedes is undefined
+				// for PSFA_CHDIR and a fileport for PSFA_FILEPORT_DUP2.
+				bool references_pipe = false;
+				switch (act->psfaa_type) {
+					case PSFA_DUP2:
+						references_pipe = act->psfaa_filedes == pipe[1] || act->psfaa_dup2args.psfad_newfiledes == pipe[1];
+						break;
+
+					case PSFA_FILEPORT_DUP2:
+						references_pipe = act->psfaa_dup2args.psfad_newfiledes == pipe[1];
+						break;
+
+					case PSFA_OPEN:
+					case PSFA_CLOSE:
+					case PSFA_INHERIT:
+					case PSFA_FCHDIR:
+						references_pipe = act->psfaa_filedes == pipe[1];
+						break;
+
+					default:
+						break;
+				}
+
+				if (references_pipe)
 				{
 					ret = sys_dup(pipe[1]);
 					if (ret < 0)
