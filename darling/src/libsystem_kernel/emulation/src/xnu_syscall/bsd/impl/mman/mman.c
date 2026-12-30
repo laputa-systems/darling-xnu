@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <string.h>
 #include <mach/vm_page_size.h>
+#include <mach/vm_statistics.h>
 #include <darling/emulation/conversion/mman/duct_mman.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/conversion/fcntl/fcntl.h>
@@ -479,9 +480,20 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 
 	linux_prot = prot_bsd_to_linux(prot);
 
-	// Darling's own descriptors are not the program's to map
-	if (darling_fd_is_internal(fd))
+	// Darling's own descriptors are not the program's to map. An anonymous mapping has no
+	// descriptor: Darwin reads the fd argument as Mach VM flags there (libsystem_malloc
+	// passes its VM tag, 0x65000000 in it) and rejects any other value with EINVAL, so only
+	// a mapping that really uses the descriptor checks it against the program's space.
+	if (flags & MAP_ANON) {
+		if (fd != -1) {
+			int vm_flags = fd & (VM_FLAGS_ALIAS_MASK | VM_FLAGS_SUPERPAGE_MASK |
+			    VM_FLAGS_PURGABLE | VM_FLAGS_4GB_CHUNK);
+			if (vm_flags != fd)
+				return (void*)(long)-EINVAL;
+		}
+	} else if (darling_fd_is_internal(fd)) {
 		return (void*)(long)-EBADF;
+	}
 
 	if ((flags & (MAP_ANON | MAP_SHARED)) == (MAP_ANON | MAP_SHARED)) {
 		unsigned long page_mask = dc_page_size() - 1;
