@@ -1052,6 +1052,20 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 	// Consume the emulated register reads before RPC and Mach exception delivery.
 	if (linux_signum == LINUX_SIGILL && info && emulate_arm64_sigill(info, ctxt))
 		return;
+	if ((linux_signum == LINUX_SIGTRAP || linux_signum == LINUX_SIGSEGV || linux_signum == LINUX_SIGBUS || linux_signum == LINUX_SIGILL) && ctxt != NULL) {
+		__simple_kprintf("F4-16-FAULT sig=%d pc=0x%llx lr=0x%llx sp=0x%llx x0=0x%llx x1=0x%llx x2=0x%llx x4=0x%llx x5=0x%llx si_code=%d addr=0x%llx\n",
+			linux_signum,
+			(unsigned long long) ctxt->uc_mcontext.gregs.pc,
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[30],
+			(unsigned long long) ctxt->uc_mcontext.gregs.sp,
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[0],
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[1],
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[2],
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[4],
+			(unsigned long long) ctxt->uc_mcontext.gregs.regs[5],
+			info ? info->si_code : -1,
+			info ? (unsigned long long) (uintptr_t) info->si_addr : 0ULL);
+	}
 #endif
 	// the same for a signal delivered as a Mach exception, which can stop the thread for long
 	if (!is_thread_fault(linux_signum, info) && mach_sq_defer_signal(linux_signum, info))
