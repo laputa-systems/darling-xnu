@@ -449,6 +449,10 @@ struct bsd_ucontext
 	struct bsd_mcontext* uc_mcontext;
 };
 
-void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ctxt);
+// handler is the application's handler for the signal as resolved when delivery was dispatched.
+// It is passed explicitly because another thread may reset the disposition with sigaction()
+// while the signal is on its way to the handler; sig_handlers must not be read a second time.
+void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ctxt,
+		bsd_sig_handler* handler);
 
 #endif // DARLING_CONVERSION_SIGNAL_SIGACTION

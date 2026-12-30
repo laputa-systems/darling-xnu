@@ -76,8 +76,11 @@ void sigexc_unpark_abandoned_altstack(struct linux_ucontext* ctxt);
 // sigexc_handler and for the handler sigaction() installs for SIGCHLD, SIGTTOU and SIGTTIN. Where the
 // kernel ran the caller on an alternate stack the application's handler is not to run on (Darling's
 // own, or any for a handler without SA_ONSTACK), it runs on the interrupted stack, below its red zone.
+// handler is the application's handler as resolved when the signal was dispatched; it is passed
+// through so that a concurrent sigaction() resetting the disposition cannot make the call site
+// read SIG_DFL from sig_handlers instead.
 void sigexc_run_app_handler(int linux_signum, struct linux_siginfo* info, struct linux_ucontext* ctxt,
-		const linux_sigset_t* mask);
+		const linux_sigset_t* mask, bsd_sig_handler* handler);
 
 // Called by sigaltstack() before it replaces the calling thread's alternate stack, so that Darling's
 // own stays known (see sigexc_thread_state).

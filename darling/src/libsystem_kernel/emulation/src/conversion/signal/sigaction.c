@@ -10,7 +10,7 @@
 extern void* memset(void* dest, int v, __SIZE_TYPE__ len);
 extern void* memcpy(void* dest, const void* src, __SIZE_TYPE__ len);
 
-void handler_linux_to_bsd(int linux_signum, struct linux_siginfo *info, void *ctxt);
+void handler_linux_to_bsd(int linux_signum, struct linux_siginfo *info, void *ctxt, bsd_sig_handler* handler);
 static void mcontext_bsd_to_linux(const struct bsd_mcontext *bm, struct linux_mcontext *lm);
 static void ucontext_linux_to_bsd(const struct linux_ucontext *lc, struct bsd_ucontext *bc, struct bsd_mcontext *bm);
 
@@ -164,7 +164,8 @@ static void siginfo_linux_to_bsd(int linux_signum, const struct linux_siginfo* i
 	}
 }
 
-void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ctxt)
+void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ctxt,
+		bsd_sig_handler* handler)
 {
 	int bsd_signum;
 	struct bsd_siginfo binfo;
@@ -198,7 +199,6 @@ void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ct
 		
 	// __simple_printf("Handling signal %d\n", linux_signum);
 
-	bsd_sig_handler* handler = sig_handlers[linux_signum];
 	// sig_flags holds the Darwin flags given to sigaction(). As in XNU (bsd/kern/kern_sig.c, postsig()),
 	// SIGILL and SIGTRAP are never reset, and the reset also drops SA_SIGINFO and SA_NODEFER.
 	if ((sig_flags[linux_signum] & BSD_SA_RESETHAND)
@@ -207,7 +207,7 @@ void handler_linux_to_bsd(int linux_signum, struct linux_siginfo* info, void* ct
 		sig_flags[linux_signum] &= ~(BSD_SA_SIGINFO | BSD_SA_NODEFER);
 		sigexc_set_disposition(linux_signum, false, 0);
 		// SIG_DFL, also for the signals whose default action is to ignore them
-		sig_handlers[linux_signum] = NULL;
+		__atomic_store_n(&sig_handlers[linux_signum], (bsd_sig_handler*) NULL, __ATOMIC_RELEASE);
 	}
 
 	handler(bsd_signum, info ? &binfo : NULL, (lc != NULL) ? &bc : NULL);

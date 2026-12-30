@@ -83,7 +83,7 @@ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sig
 		if (osa != NULL)
 		{
 			if ((linux_sig_handler*) olsa.sa_sigaction == handler_linux_to_bsd_wrapper)
-				osa->sa_sigaction = sig_handlers[linux_signum];
+				osa->sa_sigaction = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
 			else // values such as SIG_DFL
 				osa->sa_sigaction = (bsd_sig_handler*) olsa.sa_sigaction;
 			{
@@ -99,7 +99,7 @@ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sig
 
 		if (osa != NULL)
 		{
-			osa->sa_sigaction = sig_handlers[linux_signum];
+			osa->sa_sigaction = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
 			if (linux_signum == LINUX_SIGTTIN || linux_signum == LINUX_SIGTTOU)
 			{
 				// An ignored terminal signal can survive exec before this image
@@ -120,7 +120,7 @@ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sig
 	if (nsa != NULL && ret >= 0)
 	{
 		// __simple_printf("Saving handler for signal %d: %p\n", linux_signum, nsa->sa_sigaction);
-		sig_handlers[linux_signum] = nsa->sa_sigaction;
+		__atomic_store_n(&sig_handlers[linux_signum], nsa->sa_sigaction, __ATOMIC_RELEASE);
 		sig_tramps[linux_signum] = nsa->sa_tramp;
 		sig_flags[linux_signum] = nsa->sa_flags;
 		// XNU's SIGCHLD set to SIG_IGN reaps children as with SA_NOCLDWAIT, and reports that flag
@@ -222,7 +222,12 @@ static void handler_linux_to_bsd_wrapper(int linux_signum, struct linux_siginfo*
 	// the mask the kernel applied for the application's handler
 	linux_sigset_t mask;
 	LINUX_SYSCALL(__NR_rt_sigprocmask, 0 /* LINUX_SIG_BLOCK */, NULL, &mask, sizeof(mask));
-	sigexc_run_app_handler(linux_signum, info, (struct linux_ucontext*) ctxt, &mask);
+	// The kernel ran this wrapper because the disposition was an application handler when the
+	// signal was delivered. Another thread can reset it to SIG_DFL or SIG_IGN before this runs;
+	// there is no handler to call then, and calling it would be a null or SIG_IGN call.
+	bsd_sig_handler* handler = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
+	if (handler != XNU_SIG_DFL && handler != XNU_SIG_IGN && handler != NULL)
+		sigexc_run_app_handler(linux_signum, info, (struct linux_ucontext*) ctxt, &mask, handler);
 	restart_if_in_restartable_range((struct linux_ucontext*) ctxt);
 	dserver_rpc_interrupt_exit();
 };

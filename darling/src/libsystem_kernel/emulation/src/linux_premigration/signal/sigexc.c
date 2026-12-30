@@ -309,6 +309,7 @@ struct app_handler_call
 	struct linux_ucontext* ctxt;
 	linux_sigset_t mask;
 	uintptr_t sp;
+	bsd_sig_handler* handler;
 };
 
 // Runs the application's handler on the interrupted stack while sigexc_handler's frames stay on the
@@ -329,7 +330,7 @@ static void run_app_handler_off_altstack(void* arg)
 	}
 
 	LINUX_SYSCALL(__NR_rt_sigprocmask, 2 /* LINUX_SIG_SETMASK */, &call->mask, NULL, sizeof(linux_sigset_t));
-	handler_linux_to_bsd(call->linux_signum, call->info, call->ctxt);
+	handler_linux_to_bsd(call->linux_signum, call->info, call->ctxt, call->handler);
 	LINUX_SYSCALL(__NR_rt_sigprocmask, 2 /* LINUX_SIG_SETMASK */, &all, NULL, sizeof(linux_sigset_t));
 
 	if (state != NULL && !(state->parked.ss_flags & LINUX_SS_DISABLE))
@@ -351,7 +352,7 @@ void sigexc_count_unseen(void)
 }
 
 void sigexc_run_app_handler(int linux_signum, struct linux_siginfo* info, struct linux_ucontext* ctxt,
-		const linux_sigset_t* mask)
+		const linux_sigset_t* mask, bsd_sig_handler* handler)
 {
 	// On another stack, the mask is applied there (run_app_handler_off_altstack()); until then every
 	// signal stays blocked, and so it stays after that handler (the rest of the caller,
@@ -366,11 +367,11 @@ void sigexc_run_app_handler(int linux_signum, struct linux_siginfo* info, struct
 
 	if (stack != 0)
 	{
-		struct app_handler_call call = { linux_signum, info, ctxt, *mask, stack };
+		struct app_handler_call call = { linux_signum, info, ctxt, *mask, stack, handler };
 		sigexc_call_on_stack(stack, run_app_handler_off_altstack, &call);
 	}
 	else
-		handler_linux_to_bsd(linux_signum, info, ctxt);
+		handler_linux_to_bsd(linux_signum, info, ctxt, handler);
 
 	if (ctxt != NULL)
 		keep_current_altstack(ctxt);
@@ -995,7 +996,8 @@ static bool runs_app_handler(int linux_signum)
 		return false;
 	if (signum_linux_to_bsd(linux_signum) <= 0)
 		return false;
-	return sig_handlers[linux_signum] != SIG_IGN && sig_handlers[linux_signum] != SIG_DFL;
+	bsd_sig_handler* handler = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
+	return handler != SIG_IGN && handler != SIG_DFL;
 }
 
 // xnu forces the restartable-ranges PC check on every sigreturn, because the PC saved in a signal
@@ -1238,12 +1240,16 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 
 	linux_signum = signum_bsd_to_linux(bsd_signum);
 
-	if (sig_handlers[linux_signum] != SIG_IGN
-			&& !(sig_handlers[linux_signum] == SIG_DFL && default_action_ignores(bsd_signum)))
+	// Another thread can replace the disposition with sigaction() while the signal is being
+	// delivered: capture the handler this signal was dispatched to and deliver to it, as XNU
+	// does (ps_sigact is read once, when the signal is delivered, and not looked up again).
+	bsd_sig_handler* handler = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
+	if (handler != SIG_IGN
+			&& !(handler == SIG_DFL && default_action_ignores(bsd_signum)))
 	{
-		if (sig_handlers[linux_signum])
+		if (handler)
 		{
-			kern_printf("sigexc: will forward signal to app handler (%p)\n", sig_handlers[linux_signum]);
+			kern_printf("sigexc: will forward signal to app handler (%p)\n", handler);
 
 			// a psynch wait this signal interrupts ends before the handler runs, as in XNU
 			psynch_inproc_signal_arrived();
@@ -1266,7 +1272,7 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 			int lifted_guard_signal = guard_signal();
 			set_guard_signal(0);
 
-			sigexc_run_app_handler(linux_signum, info, ctxt, &set);
+			sigexc_run_app_handler(linux_signum, info, ctxt, &set, handler);
 
 			set_guard_signal(lifted_guard_signal);
 		}
