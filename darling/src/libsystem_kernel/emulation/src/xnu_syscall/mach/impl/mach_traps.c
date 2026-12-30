@@ -685,12 +685,16 @@ kern_return_t _kernelrpc_mach_vm_map_trap_impl(
 	else {
 		// XNU's vm_map_enter() fails a mapping past RLIMIT_DATA with KERN_NO_SPACE.
 		if (datalimit_map_check((uintptr_t)*address, size, !(flags & VM_FLAGS_ANYWHERE)) != 0)
+		{
+			__simple_kprintf("F4-16-VMMAP datalimit-refused addr=%p size=%llu flags=%x\n", (void*)*address, (unsigned long long)size, flags);
 			return KERN_NO_SPACE;
+		}
 		addr = mmap((void*)*address, size, prot, posix_flags, -1, 0);
 	}
 
 	if (addr == MAP_FAILED)
 	{
+		__simple_kprintf("F4-16-VMMAP mmap-failed errno=%d addr=%p size=%llu flags=%x cur_prot=%x posix_flags=%x\n", errno, (void*)*address, (unsigned long long)size, flags, cur_protection, posix_flags);
 		return (fixed_no_overwrite && errno == EEXIST) ? KERN_NO_SPACE : KERN_FAILURE;
 	}
 	if (fixed_no_overwrite && (uintptr_t)addr != (uintptr_t)*address)

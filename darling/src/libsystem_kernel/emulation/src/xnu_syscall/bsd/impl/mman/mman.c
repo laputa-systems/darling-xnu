@@ -11,6 +11,7 @@
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/common/internal_fd.h>
+#include <darling/emulation/common/simple.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/datalimit.h>
 #include <darlingserver/rpc.h>
@@ -481,7 +482,10 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 
 	// Darling's own descriptors are not the program's to map
 	if (darling_fd_is_internal(fd))
+	{
+		__simple_kprintf("F4-16-MMAP internal-fd fd=%d len=%lu flags=%x start=%p\n", fd, len, flags, start);
 		return (void*)(long)-EBADF;
+	}
 
 	if ((flags & (MAP_ANON | MAP_SHARED)) == (MAP_ANON | MAP_SHARED)) {
 		unsigned long page_mask = dc_page_size() - 1;
@@ -552,6 +556,7 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 	if (datalimit_map_check((uintptr_t)start, len, (flags & MAP_FIXED) != 0) != 0) {
 		if (shared_anonymous_fd >= 0)
 			LINUX_SYSCALL(__NR_close, shared_anonymous_fd);
+		__simple_kprintf("F4-16-MMAP datalimit-refused start=%p len=%lu flags=%x fd=%d\n", start, len, flags, fd);
 		return (void*)(long)-ENOMEM;
 	}
 
@@ -576,6 +581,7 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 	if ((unsigned long)ret > (unsigned long) -4096) {
 		if (shared_anonymous_fd >= 0)
 			LINUX_SYSCALL(__NR_close, shared_anonymous_fd);
+		__simple_kprintf("F4-16-MMAP linux-error ret=%ld len=%lu flags=%x fd=%d start=%p prot=%x\n", (long)ret, len, flags, fd, start, prot);
 		ret = (void*)(long) errno_linux_to_bsd((int) ret);
 	} else if (!(flags & MAP_FIXED) && datalimit_growth_exceeded()) {
 		// Another thread's mapping slipped in between the check above and
