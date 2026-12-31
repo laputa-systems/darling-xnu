@@ -187,7 +187,8 @@ static enum proc_task_read read_task_syscall(int taskdir_fd, int proc_tid, struc
 	return PROC_TASK_READ_OK;
 }
 
-// Parses a /proc/<pid>/task directory entry name: decimal digits only.
+// Parses a /proc/<pid>/task directory entry name: decimal digits, terminated
+// by a NUL inside the record's d_name.
 static int parse_tid_name(const char* name, unsigned short max_len, int* out)
 {
 	int value = 0;
@@ -195,25 +196,41 @@ static int parse_tid_name(const char* name, unsigned short max_len, int* out)
 
 	while (digits < max_len && name[digits] != '\0')
 	{
-		char c = name[digits];
+		int digit = name[digits] - '0';
 
-		if (c < '0' || c > '9')
+		if (digit < 0 || digit > 9)
 			return 0;
-		if (value > 0x7fffffff / 10)
+		if (value > (0x7fffffff - digit) / 10)
 			return 0;
-		value = value * 10 + (c - '0');
+		value = value * 10 + digit;
 		digits++;
 	}
 
-	if (digits == 0 || name[digits] != '\0' || value <= 0)
+	if (digits == 0 || digits >= max_len || value <= 0)
 		return 0;
 	*out = value;
 	return 1;
 }
 
-static int task_is_gone(char state)
+static int task_is_gone(enum proc_task_state state)
 {
-	return state == 'Z' || state == 'X' || state == 'x';
+	switch (state)
+	{
+		case PROC_TASK_STATE_ZOMBIE:
+		case PROC_TASK_STATE_DEAD:
+			return 1;
+		case PROC_TASK_STATE_RUNNING:
+		case PROC_TASK_STATE_SLEEPING:
+		case PROC_TASK_STATE_DISK_SLEEP:
+		case PROC_TASK_STATE_STOPPED:
+		case PROC_TASK_STATE_TRACING_STOP:
+		case PROC_TASK_STATE_WAKEKILL:
+		case PROC_TASK_STATE_WAKING:
+		case PROC_TASK_STATE_PARKED:
+		case PROC_TASK_STATE_IDLE:
+			return 0;
+	}
+	return 1;
 }
 
 static int open_task_dir(int pid, int mypid)
@@ -257,8 +274,10 @@ int signal_thread_pending_target(int pid, int linux_signum)
 	mypid = (int)LINUX_SYSCALL0(__NR_getpid);
 	self = pid == mypid;
 
-	// The sender itself not blocking the signal means a willing thread exists:
-	// Linux's process-directed delivery already matches XNU's choice.
+	// The task directory is opened with the caller's pid. When /proc belongs
+	// to the caller's pid namespace its directory names are those pids; when
+	// /proc is mounted from an outer namespace the open or the leader check
+	// below fails and Linux's process delivery is kept.
 	if (self)
 	{
 		linux_sigset_t current = 0;
@@ -314,7 +333,8 @@ int signal_thread_pending_target(int pid, int linux_signum)
 			}
 			de = (struct linux_dirent64*)(dents + pos);
 			reclen = de->d_reclen;
-			if (reclen < name_offset + 1 || pos + (long)reclen > length)
+			if (reclen < name_offset + 1 || pos + (long)reclen > length
+					|| reclen % __alignof__(struct linux_dirent64) != 0)
 			{
 				result = 0;
 				goto done;
@@ -398,7 +418,7 @@ int signal_thread_pending_target(int pid, int linux_signum)
 					}
 					continue;
 				}
-				if (syscall.has_number && syscall.number == __NR_rt_sigtimedwait)
+				if (syscall.kind == PROC_TASK_SYSCALL_BLOCKED && syscall.number == __NR_rt_sigtimedwait)
 				{
 					result = 0;
 					goto done;

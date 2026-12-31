@@ -48,20 +48,19 @@ static void test_status_fields(void)
 	struct proc_task_status status;
 
 	check_int("normal parse", proc_task_status_parse(fixture, text_len(fixture), &status), PROC_TASK_PARSE_OK);
-	check_int("normal state", status.state, 'S');
-	check_int("normal has_state", status.has_state, 1);
+	check_int("normal state", status.state, PROC_TASK_STATE_SLEEPING);
 	check_int("normal sig_pnd", (long)status.sig_pnd, 0x10);
 	check_int("normal has_sig_pnd", status.has_sig_pnd, 1);
 	check_int("normal sig_blk", (long)status.sig_blk, 0x40001);
-	check_int("normal has_sig_blk", status.has_sig_blk, 1);
 	check_int("normal nspid count", status.ns_pid_count, 1);
 	check_int("normal nspid[0]", status.ns_pid[0], 25759);
 }
 
 static void test_name_cannot_forge_fields(void)
 {
-	// A task name is settable and printed after "Name:". Even with field-like
-	// text in it, the real State and SigBlk lines are the ones parsed.
+	// A task name is settable and printed on the Name line. Field-like text in
+	// it is not at a line start and the real State/SigBlk lines follow, so the
+	// real values are the ones parsed.
 	static const char fixture[] =
 		"Name:\tState:\tZ (zombie) SigBlk:\t0\n"
 		"Umask:\t0022\n"
@@ -72,7 +71,7 @@ static void test_name_cannot_forge_fields(void)
 	struct proc_task_status status;
 
 	check_int("forged parse", proc_task_status_parse(fixture, text_len(fixture), &status), PROC_TASK_PARSE_OK);
-	check_int("forged state", status.state, 'R');
+	check_int("forged state", status.state, PROC_TASK_STATE_RUNNING);
 	check_int("forged sig_pnd", (long)status.sig_pnd, 0);
 	check_int("forged sig_blk", (long)status.sig_blk, 0x400000);
 }
@@ -90,8 +89,41 @@ static void test_name_cannot_make_parse_fail(void)
 	struct proc_task_status status;
 
 	check_int("forged malformed parse", proc_task_status_parse(fixture, text_len(fixture), &status), PROC_TASK_PARSE_OK);
-	check_int("forged malformed state", status.state, 'S');
+	check_int("forged malformed state", status.state, PROC_TASK_STATE_SLEEPING);
 	check_int("forged malformed sig_blk", (long)status.sig_blk, 0x400000);
+}
+
+static void test_name_with_newline(void)
+{
+	// Linux escapes a newline in the task name as the two characters \n in
+	// the status file, so a newline-bearing name stays on the Name line.
+	static const char fixture[] =
+		"Name:\ta\\nb State:\tZ\n"
+		"State:\tS (sleeping)\n"
+		"NSpid:\t71\n"
+		"SigBlk:\t0000000000000000\n";
+	struct proc_task_status status;
+
+	check_int("escaped newline parse", proc_task_status_parse(fixture, text_len(fixture), &status), PROC_TASK_PARSE_OK);
+	check_int("escaped newline state", status.state, PROC_TASK_STATE_SLEEPING);
+}
+
+static void test_malformed_text(void)
+{
+	static const char bad_state_char[] =
+		"Name:\tt\nState:\t? (unknown)\nSigBlk:\t0000000000000000\n";
+	static const char long_mask[] =
+		"Name:\tt\nState:\tS (sleeping)\nSigBlk:\t00000000000000000\n";
+	static const char junk_mask[] =
+		"Name:\tt\nState:\tS (sleeping)\nSigBlk:\t0000000000000000junk\n";
+	static const char nspid_overflow[] =
+		"Name:\tt\nState:\tS (sleeping)\nNSpid:\t2147483648\nSigBlk:\t0000000000000000\n";
+	struct proc_task_status status;
+
+	check_int("unknown state char", proc_task_status_parse(bad_state_char, text_len(bad_state_char), &status), PROC_TASK_PARSE_MALFORMED);
+	check_int("17-digit mask", proc_task_status_parse(long_mask, text_len(long_mask), &status), PROC_TASK_PARSE_MALFORMED);
+	check_int("junk after mask", proc_task_status_parse(junk_mask, text_len(junk_mask), &status), PROC_TASK_PARSE_MALFORMED);
+	check_int("nspid int overflow", proc_task_status_parse(nspid_overflow, text_len(nspid_overflow), &status), PROC_TASK_PARSE_MALFORMED);
 }
 
 static void test_partial_fixture(void)
@@ -106,7 +138,7 @@ static void test_partial_fixture(void)
 	struct proc_task_status status;
 
 	check_int("partial parse", proc_task_status_parse(fixture, text_len(fixture), &status), PROC_TASK_PARSE_OK);
-	check_int("partial state", status.state, 'Z');
+	check_int("partial state", status.state, PROC_TASK_STATE_ZOMBIE);
 	check_int("partial sig_blk", (long)status.sig_blk, 0);
 }
 
@@ -165,23 +197,22 @@ static void test_syscall_text(void)
 	struct proc_task_syscall sc;
 
 	check_int("blocked parse", proc_task_syscall_parse(blocked, text_len(blocked), &sc), PROC_TASK_PARSE_OK);
-	check_int("blocked has_number", sc.has_number, 1);
+	check_int("blocked kind", sc.kind, PROC_TASK_SYSCALL_BLOCKED);
 	check_int("blocked number", sc.number, 137);
-	check_int("blocked running", sc.running, 0);
 
 	check_int("running parse", proc_task_syscall_parse(running, text_len(running), &sc), PROC_TASK_PARSE_OK);
-	check_int("running has_number", sc.has_number, 0);
-	check_int("running running", sc.running, 1);
+	check_int("running kind", sc.kind, PROC_TASK_SYSCALL_NOT_BLOCKED);
 
 	check_int("minus one parse", proc_task_syscall_parse(minus_one, text_len(minus_one), &sc), PROC_TASK_PARSE_OK);
-	check_int("minus one has_number", sc.has_number, 0);
-	check_int("minus one running", sc.running, 1);
+	check_int("minus one kind", sc.kind, PROC_TASK_SYSCALL_NOT_BLOCKED);
 
 	check_int("other parse", proc_task_syscall_parse(other_call, text_len(other_call), &sc), PROC_TASK_PARSE_OK);
 	check_int("other number", sc.number, 63);
 
 	check_int("garbage parse", proc_task_syscall_parse(garbage, text_len(garbage), &sc), PROC_TASK_PARSE_MALFORMED);
 	check_int("empty parse", proc_task_syscall_parse("", 0, &sc), PROC_TASK_PARSE_MALFORMED);
+	check_int("running junk", proc_task_syscall_parse("runninggarbage", 14, &sc), PROC_TASK_PARSE_MALFORMED);
+	check_int("overflow parse", proc_task_syscall_parse("99999999999999999999 0x0", 22, &sc), PROC_TASK_PARSE_MALFORMED);
 }
 
 int main(void)
@@ -189,6 +220,8 @@ int main(void)
 	test_status_fields();
 	test_name_cannot_forge_fields();
 	test_name_cannot_make_parse_fail();
+	test_name_with_newline();
+	test_malformed_text();
 	test_partial_fixture();
 	test_missing_fields();
 	test_nspid();
