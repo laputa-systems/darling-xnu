@@ -267,7 +267,7 @@ enum proc_task_parse proc_task_tid_name_parse(const char* name, unsigned short m
 
 		if (digit < 0 || digit > 9)
 			return PROC_TASK_PARSE_MALFORMED;
-		if (value > (0x7fffffff - digit) / 10)
+		if (value > (PROC_TASK_INT_MAX - digit) / 10)
 			return PROC_TASK_PARSE_MALFORMED;
 		value = value * 10 + digit;
 		digits++;

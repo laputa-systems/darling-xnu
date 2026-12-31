@@ -236,9 +236,11 @@ int signal_thread_pending_target(int pid, int linux_signum)
 	int mypid;
 	int self;
 	int caller_ns_depth = 1;
-	int min_tid = 0;
+	int first_active = 0;
+	int first_willing = 0;
 	int inspected = 0;
 	int saw_leader = 0;
+	int other_sigwait = 0;
 	int result = 0;
 
 	if (pid <= 0 || linux_signum <= 0 || linux_signum > 32)
@@ -252,16 +254,9 @@ int signal_thread_pending_target(int pid, int linux_signum)
 	// The task directory is opened with the caller's pid. When /proc belongs
 	// to the caller's pid namespace its directory names are those pids; when
 	// /proc is mounted from an outer namespace the open or the leader check
-	// below fails and Linux's process delivery is kept.
-	if (self)
-	{
-		linux_sigset_t current = 0;
-
-		if (LINUX_SYSCALL(__NR_rt_sigprocmask, 0 /* SIG_BLOCK */, NULL, &current, sizeof(linux_sigset_t)) >= 0
-				&& (current & bit) == 0)
-			return 0;
-	}
-	else
+	// below fails and Linux's process delivery is kept. NSpid lines translate
+	// the /proc names into the caller's pid namespace.
+	if (!self)
 	{
 		struct proc_task_status self_status;
 
@@ -283,11 +278,9 @@ int signal_thread_pending_target(int pid, int linux_signum)
 		if (length <= 0)
 		{
 			// An enumeration error leaves threads uninspected; keep Linux's
-			// process delivery rather than attach the signal to one thread.
+			// process delivery rather than attach the signal by a partial view.
 			if (length < 0)
 				result = 0;
-			else
-				result = (inspected > 0 && (self || saw_leader)) ? min_tid : 0;
 			break;
 		}
 
@@ -298,6 +291,7 @@ int signal_thread_pending_target(int pid, int linux_signum)
 			unsigned short reclen;
 			int proc_tid;
 			int own_tid;
+			int willing = 0;
 			struct proc_task_status status;
 			enum proc_task_read read;
 
@@ -336,27 +330,13 @@ int signal_thread_pending_target(int pid, int linux_signum)
 			{
 				// The last NSpid entry names the task in its own pid
 				// namespace, the one gettid() and tgkill() use.
-				own_tid = status.ns_pid[status.ns_pid_count - 1];
-				inspected++;
-				if (min_tid == 0 || own_tid < min_tid)
-					min_tid = own_tid;
-
 				linux_sigset_t wait_mask = 0;
 
+				own_tid = status.ns_pid[status.ns_pid_count - 1];
 				if (sigwait_mask_for_tid(own_tid, &wait_mask))
-				{
-					if ((wait_mask & bit) != 0)
-					{
-						result = 0;
-						goto done;
-					}
-					continue;
-				}
-				if ((status.sig_blk & bit) == 0)
-				{
-					result = 0;
-					goto done;
-				}
+					willing = (wait_mask & bit) != 0;
+				else
+					willing = (status.sig_blk & bit) == 0;
 			}
 			else
 			{
@@ -369,38 +349,45 @@ int signal_thread_pending_target(int pid, int linux_signum)
 					goto done;
 				}
 				own_tid = status.ns_pid[caller_ns_depth - 1];
-				if (own_tid == pid)
-					saw_leader = 1;
-				inspected++;
-				if (min_tid == 0 || own_tid < min_tid)
-					min_tid = own_tid;
-
 				if ((status.sig_blk & bit) == 0)
 				{
-					result = 0;
-					goto done;
+					willing = 1;
 				}
-				// Another process's sigwait set is not visible; a thread
-				// sleeping in rt_sigtimedwait() may be waiting in sigwait(),
-				// so keep Linux's delivery.
-				syscall_read = read_task_syscall(taskdir_fd, proc_tid, &syscall);
-				if (syscall_read != PROC_TASK_READ_OK)
+				else
 				{
+					// A thread whose signal set is not visible may wait for
+					// this signal in sigwait(). Linux delivers a
+					// process-directed signal to such a waiter, so keep
+					// Linux's process delivery for the whole process.
+					syscall_read = read_task_syscall(taskdir_fd, proc_tid, &syscall);
 					if (syscall_read == PROC_TASK_READ_UNAVAILABLE)
 					{
 						result = 0;
 						goto done;
 					}
-					continue;
-				}
-				if (syscall.kind == PROC_TASK_SYSCALL_BLOCKED && syscall.number == __NR_rt_sigtimedwait)
-				{
-					result = 0;
-					goto done;
+					if (syscall_read == PROC_TASK_READ_OK
+							&& syscall.kind == PROC_TASK_SYSCALL_BLOCKED
+							&& syscall.number == __NR_rt_sigtimedwait)
+						other_sigwait = 1;
 				}
 			}
+
+			if (own_tid == pid)
+				saw_leader = 1;
+			inspected++;
+			if (first_active == 0 || own_tid < first_active)
+				first_active = own_tid;
+			if (willing && (first_willing == 0 || own_tid < first_willing))
+				first_willing = own_tid;
 		}
 	}
+
+	// A thread in sigwait() of another process cannot be identified here;
+	// keep Linux's process-directed delivery for that process.
+	if (other_sigwait)
+		result = 0;
+	else if (inspected > 0 && (self || saw_leader))
+		result = first_willing != 0 ? first_willing : first_active;
 
 done:
 	LINUX_SYSCALL1(__NR_close, taskdir_fd);

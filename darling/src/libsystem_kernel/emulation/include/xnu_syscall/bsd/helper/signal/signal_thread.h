@@ -15,11 +15,13 @@
 void signal_thread_sigwait_enter(linux_sigset_t linux_set);
 void signal_thread_sigwait_leave(void);
 
-// Returns the tid, in the caller's pid namespace, to send a process-directed
-// signal to when every live thread of pid blocks linux_signum (XNU's first
-// active thread), or 0 when some thread is willing to take it now or the
-// threads cannot be inspected (then Linux's process-directed kill() is
-// already correct or is kept as the fallback).
+// Returns the tid, in the caller's pid namespace, that owns a process-directed
+// signal sent with kill(): the first thread that does not block linux_signum
+// (or is recorded waiting for it in sigwait()), and otherwise the first
+// active thread -- XNU's get_signalthread() and its get_signalact() fallback.
+// The signal is then sent to that thread with tgkill() so it stays there as
+// on XNU. Returns 0 when the threads cannot be inspected (the caller keeps
+// Linux's process-directed kill()).
 int signal_thread_pending_target(int pid, int linux_signum);
 
 // Clears sigwait records inherited from the parent after fork() in the child.

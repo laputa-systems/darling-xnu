@@ -12,6 +12,8 @@ cleanup() {
 trap 'cleanup' EXIT
 trap 'cleanup; trap - INT; kill -INT "$$"' INT
 trap 'cleanup; trap - TERM; kill -TERM "$$"' TERM
+trap 'cleanup; trap - HUP; kill -HUP "$$"' HUP
+trap 'cleanup; trap - QUIT; kill -QUIT "$$"' QUIT
 mkdir -p "$work/inc/darling"
 ln -s "$emulation/include" "$work/inc/darling/emulation"
 set -- -std=gnu99 -Wall -Wextra -Werror -I"$work/inc"

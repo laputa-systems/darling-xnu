@@ -38,6 +38,25 @@ static bool signal_needs_si_user(int linux_signum)
 	}
 }
 
+// Signals whose effect is on the whole process (stop, continue, kill) and
+// signals that cannot be blocked stay process-directed.
+static bool signal_is_process_wide(int linux_signum)
+{
+	switch (linux_signum)
+	{
+		case LINUX_SIGKILL:
+		case LINUX_SIGSTOP:
+		case LINUX_SIGSTKFLT:
+		case LINUX_SIGCONT:
+		case LINUX_SIGTSTP:
+		case LINUX_SIGTTIN:
+		case LINUX_SIGTTOU:
+			return true;
+		default:
+			return false;
+	}
+}
+
 long sys_kill(int pid, int signum, int posix)
 {
 	int ret, linux_signum;
@@ -65,12 +84,13 @@ long sys_kill(int pid, int signum, int posix)
 	if (signum == SIGSTOP && dserver_rpc_signals_reported(pid > 0 ? pid : 0, &reported) >= 0 && !reported)
 		linux_signum = LINUX_SIGSTOP;
 
-	// XNU attaches a process-directed signal that every thread blocks to one
-	// thread (get_signalthread(), else get_signalact()'s first active thread);
-	// Linux would leave it shared pending for whichever thread unblocks first.
+	// XNU picks the owning thread at send time (get_signalthread(): the first
+	// willing thread, else get_signalact()'s first active thread) and keeps
+	// the signal on that thread. Linux keeps a process-directed signal in the
+	// shared pending set, where any thread that unblocks it can take it; send
+	// to the chosen thread with tgkill() so the ownership matches XNU.
 	if (pid > 0 && signum != 0 && linux_signum > 0
-			&& linux_signum != LINUX_SIGKILL && linux_signum != LINUX_SIGSTOP
-			&& linux_signum != LINUX_SIGSTKFLT && !signal_needs_si_user(linux_signum))
+			&& !signal_needs_si_user(linux_signum) && !signal_is_process_wide(linux_signum))
 	{
 		int target = signal_thread_pending_target(pid, linux_signum);
 
