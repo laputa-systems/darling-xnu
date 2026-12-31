@@ -38,8 +38,9 @@ static bool signal_needs_si_user(int linux_signum)
 	}
 }
 
-// Signals whose effect is on the whole process (stop, continue, kill) and
-// signals that cannot be blocked stay process-directed.
+// Signals that act on the whole process when sent to it (the stop,
+// continue and kill default actions) stay process-directed, as does
+// LINUX_SIGSTKFLT, because Darling substitutes it for an emulated SIGSTOP.
 static bool signal_is_process_wide(int linux_signum)
 {
 	switch (linux_signum)

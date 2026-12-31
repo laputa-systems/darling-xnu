@@ -275,14 +275,15 @@ int signal_thread_pending_target(int pid, int linux_signum)
 
 		if (length == -LINUX_EINTR)
 			continue;
-		if (length <= 0)
+		if (length < 0)
 		{
 			// An enumeration error leaves threads uninspected; keep Linux's
 			// process delivery rather than attach the signal by a partial view.
-			if (length < 0)
-				result = 0;
-			break;
+			result = 0;
+			goto done;
 		}
+		if (length == 0)
+			break;
 
 		for (long pos = 0; pos < length;)
 		{
