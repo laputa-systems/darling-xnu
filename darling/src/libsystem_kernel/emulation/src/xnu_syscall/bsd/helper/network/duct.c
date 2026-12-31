@@ -119,20 +119,33 @@ int sockaddr_fixup_from_bsd_for_call(struct sockaddr_fixup* out, const void* bsd
 			return errno_linux_to_bsd(ret);
 
 		// A host path that does not fit was cut short, so two names that differ only at the end became one. Its directory is reached through a descriptor instead.
-		char* slash = strrchr(vc.path, '/');
-		if (dir_fd != NULL && strlen(vc.path) >= sizeof(out->sun_path) && slash != NULL && slash != vc.path) {
-			*slash = '\0';
-			int dfd = LINUX_SYSCALL(__NR_openat, LINUX_AT_FDCWD, vc.path, LINUX_O_PATH | LINUX_O_DIRECTORY | LINUX_O_CLOEXEC, 0);
-			*slash = '/';
-			if (dfd < 0)
-				return errno_linux_to_bsd(dfd);
-			int length = __simple_snprintf(out->sun_path, sizeof(out->sun_path), "/proc/self/fd/%d%s", dfd, slash);
-			if (length < 0 || length >= (int) sizeof(out->sun_path)) {
+		if (dir_fd != NULL && strlen(vc.path) >= sizeof(out->sun_path)) {
+			char* slash = strrchr(vc.path, '/');
+			if (slash != NULL && slash != vc.path) {
+				*slash = '\0';
+				int dfd = LINUX_SYSCALL(__NR_openat, LINUX_AT_FDCWD, vc.path, LINUX_O_PATH | LINUX_O_DIRECTORY | LINUX_O_CLOEXEC, 0);
+				*slash = '/';
+				if (dfd < 0)
+					return errno_linux_to_bsd(dfd);
+				int length = __simple_snprintf(out->sun_path, sizeof(out->sun_path), "/proc/self/fd/%d%s", dfd, slash);
+				if (length >= 0 && length < (int) sizeof(out->sun_path)) {
+					*dir_fd = dfd;
+					return (int) (offsetof(struct sockaddr_fixup, sun_path) + length + 1);
+				}
 				LINUX_SYSCALL(__NR_close, dfd);
+			}
+			// The name itself can exceed sun_path (a guest path reached through a long
+			// descriptor path): address the existing file by its own descriptor.
+			int path_fd = LINUX_SYSCALL(__NR_openat, LINUX_AT_FDCWD, vc.path, LINUX_O_PATH | LINUX_O_CLOEXEC, 0);
+			if (path_fd < 0)
+				return -ENAMETOOLONG;
+			int length = __simple_snprintf(out->sun_path, sizeof(out->sun_path), "/proc/self/fd/%d", path_fd);
+			if (length < 0 || length >= (int) sizeof(out->sun_path)) {
+				LINUX_SYSCALL(__NR_close, path_fd);
 				return -ENAMETOOLONG;
 			}
-			*dir_fd = dfd;
-			return (int) (offsetof(struct sockaddr_fixup, sun_path) + strlen(out->sun_path) + 1);
+			*dir_fd = path_fd;
+			return (int) (offsetof(struct sockaddr_fixup, sun_path) + length + 1);
 		}
 
 		strncpy(out->sun_path, vc.path, sizeof(out->sun_path) - 1);
