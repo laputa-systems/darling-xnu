@@ -16,10 +16,14 @@
 
 extern int getpid(void);
 
-// Darwin reports a signal sent by kill() with si_code 0, and darlingserver
-// routes a non-zero code through its hardware-exception handling for these
-// signals: keep the Linux process kill so they arrive with SI_USER.
-static bool signal_code_delivers_fault(int linux_signum)
+// darlingserver's dtape_thread_process_signal() (darlingserver duct-tape/src/thread.c)
+// recognizes a signal sent by a process only when its Linux siginfo code is 0
+// (SI_USER, from kill()); other codes fall through to a switch that turns
+// these five signals into Mach exceptions. Darwin reports si_code 0 for every
+// process-sent signal, so these keep the process kill (SI_USER) instead of
+// the thread-directed tgkill (SI_TKILL). SIGSYS is not in that switch and
+// takes the same path for both codes, so it may be thread-directed.
+static bool signal_needs_si_user(int linux_signum)
 {
 	switch (linux_signum)
 	{
@@ -66,7 +70,7 @@ long sys_kill(int pid, int signum, int posix)
 	// Linux would leave it shared pending for whichever thread unblocks first.
 	if (pid > 0 && signum != 0 && linux_signum > 0
 			&& linux_signum != LINUX_SIGKILL && linux_signum != LINUX_SIGSTOP
-			&& linux_signum != LINUX_SIGSTKFLT && !signal_code_delivers_fault(linux_signum))
+			&& linux_signum != LINUX_SIGSTKFLT && !signal_needs_si_user(linux_signum))
 	{
 		int target = signal_thread_pending_target(pid, linux_signum);
 

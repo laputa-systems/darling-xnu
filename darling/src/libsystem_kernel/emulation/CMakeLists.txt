@@ -171,6 +171,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/network/nosigpipe.c
 	src/xnu_syscall/bsd/helper/network/sockopt_extra.c
 
+	src/xnu_syscall/bsd/helper/signal/proc_task_text.c
 	src/xnu_syscall/bsd/helper/signal/signal_thread.c
 
 	src/xnu_syscall/bsd/impl/audit/audit_addr.c
