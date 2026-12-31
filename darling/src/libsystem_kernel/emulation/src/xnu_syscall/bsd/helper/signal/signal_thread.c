@@ -187,31 +187,6 @@ static enum proc_task_read read_task_syscall(int taskdir_fd, int proc_tid, struc
 	return PROC_TASK_READ_OK;
 }
 
-// Parses a /proc/<pid>/task directory entry name: decimal digits, terminated
-// by a NUL inside the record's d_name.
-static int parse_tid_name(const char* name, unsigned short max_len, int* out)
-{
-	int value = 0;
-	int digits = 0;
-
-	while (digits < max_len && name[digits] != '\0')
-	{
-		int digit = name[digits] - '0';
-
-		if (digit < 0 || digit > 9)
-			return 0;
-		if (value > (0x7fffffff - digit) / 10)
-			return 0;
-		value = value * 10 + digit;
-		digits++;
-	}
-
-	if (digits == 0 || digits >= max_len || value <= 0)
-		return 0;
-	*out = value;
-	return 1;
-}
-
 static int task_is_gone(enum proc_task_state state)
 {
 	switch (state)
@@ -339,7 +314,7 @@ int signal_thread_pending_target(int pid, int linux_signum)
 				result = 0;
 				goto done;
 			}
-			if (!parse_tid_name(de->d_name, (unsigned short)(reclen - name_offset), &proc_tid))
+			if (proc_task_tid_name_parse(de->d_name, (unsigned short)(reclen - name_offset), &proc_tid) != PROC_TASK_PARSE_OK)
 			{
 				pos += reclen;
 				continue;

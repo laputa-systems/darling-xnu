@@ -2,14 +2,23 @@
 # Usage: darling/tests/run-proc-task-status-host.sh
 # Host fixture test for the /proc task status/syscall text parsers.
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$here/../.." && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH='' cd -- "$here/../.." && pwd)
 emulation=$root/darling/src/libsystem_kernel/emulation
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d "${TMPDIR:-/tmp}/proc-task-status.XXXXXX")
+cleanup() {
+	rm -rf "$work"
+}
+trap 'cleanup' EXIT
+trap 'cleanup; trap - INT; kill -INT "$$"' INT
+trap 'cleanup; trap - TERM; kill -TERM "$$"' TERM
 mkdir -p "$work/inc/darling"
 ln -s "$emulation/include" "$work/inc/darling/emulation"
-"${CC:-cc}" -std=gnu99 ${CFLAGS:--O2 -g} -Wall -Wextra -Werror -I"$work/inc" \
+set -- -std=gnu99 -Wall -Wextra -Werror -I"$work/inc"
+for flag in ${CFLAGS:--O2 -g}; do
+	set -- "$@" "$flag"
+done
+"${CC:-cc}" "$@" \
 	"$emulation/src/xnu_syscall/bsd/helper/signal/proc_task_text.c" \
 	"$here/proc-task-status.c" -o "$work/test"
 "$work/test"

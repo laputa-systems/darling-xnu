@@ -213,6 +213,37 @@ static void test_syscall_text(void)
 	check_int("empty parse", proc_task_syscall_parse("", 0, &sc), PROC_TASK_PARSE_MALFORMED);
 	check_int("running junk", proc_task_syscall_parse("runninggarbage", 14, &sc), PROC_TASK_PARSE_MALFORMED);
 	check_int("overflow parse", proc_task_syscall_parse("99999999999999999999 0x0", 22, &sc), PROC_TASK_PARSE_MALFORMED);
+	check_int("int overflow parse", proc_task_syscall_parse("2147483648 0x0", 13, &sc), PROC_TASK_PARSE_MALFORMED);
+	check_int("negative other parse", proc_task_syscall_parse("-2 0x0", 7, &sc), PROC_TASK_PARSE_MALFORMED);
+}
+
+static void test_tid_name(void)
+{
+	char tid[16];
+	int value = -1;
+
+	memset(tid, 0, sizeof(tid));
+	strcpy(tid, "1234");
+	check_int("tid parse", proc_task_tid_name_parse(tid, sizeof(tid), &value), PROC_TASK_PARSE_OK);
+	check_int("tid value", value, 1234);
+
+	strcpy(tid, "0");
+	check_int("tid zero", proc_task_tid_name_parse(tid, sizeof(tid), &value), PROC_TASK_PARSE_MALFORMED);
+
+	strcpy(tid, "12a4");
+	check_int("tid non-digit", proc_task_tid_name_parse(tid, sizeof(tid), &value), PROC_TASK_PARSE_MALFORMED);
+
+	strcpy(tid, "2147483648");
+	check_int("tid int overflow", proc_task_tid_name_parse(tid, sizeof(tid), &value), PROC_TASK_PARSE_MALFORMED);
+
+	// A record whose d_name fills its bytes with digits and has no NUL:
+	// max_len bounds the read, so no byte past the record is inspected.
+	{
+		char unterminated[8];
+
+		memset(unterminated, '1', sizeof(unterminated));
+		check_int("tid unterminated", proc_task_tid_name_parse(unterminated, sizeof(unterminated), &value), PROC_TASK_PARSE_MALFORMED);
+	}
 }
 
 int main(void)
@@ -226,6 +257,7 @@ int main(void)
 	test_missing_fields();
 	test_nspid();
 	test_syscall_text();
+	test_tid_name();
 
 	if (failures)
 	{

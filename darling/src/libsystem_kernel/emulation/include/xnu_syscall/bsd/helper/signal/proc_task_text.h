@@ -67,4 +67,8 @@ struct proc_task_syscall {
 enum proc_task_parse proc_task_status_parse(const char* buf, long length, struct proc_task_status* out);
 enum proc_task_parse proc_task_syscall_parse(const char* buf, long length, struct proc_task_syscall* out);
 
+// Parses a /proc/<pid>/task directory entry name: a positive decimal tid
+// NUL-terminated within `max_len` bytes of the record's d_name.
+enum proc_task_parse proc_task_tid_name_parse(const char* name, unsigned short max_len, int* tid);
+
 #endif // _XNU_SYSCALL_BSD_HELPER_SIGNAL_PROC_TASK_TEXT_H

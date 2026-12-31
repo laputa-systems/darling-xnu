@@ -1,7 +1,6 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/signal/proc_task_text.h>
 
 #define PROC_TASK_INT_MAX 0x7fffffffL
-#define PROC_TASK_LONG_MAX 0x7fffffffffffffffL
 
 // Whether the literal key ends at line start `pos` and is followed by ':'.
 static int match_field_at(const char* buf, long length, long pos, const char* key)
@@ -216,7 +215,8 @@ enum proc_task_parse proc_task_syscall_parse(const char* buf, long length, struc
 {
 	long i = 0;
 	int negative = 0;
-	long number = 0;
+	int value = 0;
+	long end;
 	int digits = 0;
 
 	while (i < length && (buf[i] == ' ' || buf[i] == '\t'))
@@ -234,27 +234,47 @@ enum proc_task_parse proc_task_syscall_parse(const char* buf, long length, struc
 	}
 	while (i < length && buf[i] >= '0' && buf[i] <= '9')
 	{
-		int digit = buf[i] - '0';
-
-		if (number > (PROC_TASK_LONG_MAX - digit) / 10)
-			return PROC_TASK_PARSE_MALFORMED;
-		number = number * 10 + digit;
-		i++;
 		digits++;
+		i++;
 	}
-	if (digits == 0)
+	if (digits == 0 || !is_field_value_end(buf, length, i))
 		return PROC_TASK_PARSE_MALFORMED;
-	if (!is_field_value_end(buf, length, i))
+	if (!parse_int_value(buf, length, i - digits, &value, &end))
+		return PROC_TASK_PARSE_MALFORMED;
+	if (end != i)
 		return PROC_TASK_PARSE_MALFORMED;
 	if (negative)
 	{
-		if (number != 1)
+		if (value != 1)
 			return PROC_TASK_PARSE_MALFORMED;
 		out->kind = PROC_TASK_SYSCALL_NOT_BLOCKED;
 		out->number = -1;
 		return PROC_TASK_PARSE_OK;
 	}
 	out->kind = PROC_TASK_SYSCALL_BLOCKED;
-	out->number = number;
+	out->number = value;
+	return PROC_TASK_PARSE_OK;
+}
+
+enum proc_task_parse proc_task_tid_name_parse(const char* name, unsigned short max_len, int* tid)
+{
+	int value = 0;
+	int digits = 0;
+
+	while (digits < max_len && name[digits] != '\0')
+	{
+		int digit = name[digits] - '0';
+
+		if (digit < 0 || digit > 9)
+			return PROC_TASK_PARSE_MALFORMED;
+		if (value > (0x7fffffff - digit) / 10)
+			return PROC_TASK_PARSE_MALFORMED;
+		value = value * 10 + digit;
+		digits++;
+	}
+
+	if (digits == 0 || digits >= max_len || value <= 0)
+		return PROC_TASK_PARSE_MALFORMED;
+	*tid = value;
 	return PROC_TASK_PARSE_OK;
 }
