@@ -6,10 +6,7 @@
 // their exact key, so a task's settable Name cannot supply them, and the
 // syscall file's first token is either a syscall number, "running" or "-1".
 //
-// Build on any host with DARLING_INC a directory holding a `darling/emulation`
-// link to darling/src/libsystem_kernel/emulation/include:
-//   cc -I$DARLING_INC -o proc-task-status darling/tests/proc-task-status.c \
-//       darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/helper/signal/proc_task_text.c
+// Build and run it with darling/tests/run-proc-task-status-host.sh.
 // Exits 0 on success, non-zero on failure.
 
 #include <stdio.h>
