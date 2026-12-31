@@ -10,10 +10,29 @@
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/other/mach/lkm.h>
 #include <darling/emulation/linux_premigration/signal/sigexc.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/signal/signal_thread.h>
 
 #include <darlingserver/rpc.h>
 
 extern int getpid(void);
+
+// Darwin reports a signal sent by kill() with si_code 0, and darlingserver
+// routes a non-zero code through its hardware-exception handling for these
+// signals: keep the Linux process kill so they arrive with SI_USER.
+static bool signal_code_delivers_fault(int linux_signum)
+{
+	switch (linux_signum)
+	{
+		case LINUX_SIGSEGV:
+		case LINUX_SIGBUS:
+		case LINUX_SIGILL:
+		case LINUX_SIGFPE:
+		case LINUX_SIGTRAP:
+			return true;
+		default:
+			return false;
+	}
+}
 
 long sys_kill(int pid, int signum, int posix)
 {
@@ -41,6 +60,23 @@ long sys_kill(int pid, int signum, int posix)
 	bool reported = false;
 	if (signum == SIGSTOP && dserver_rpc_signals_reported(pid > 0 ? pid : 0, &reported) >= 0 && !reported)
 		linux_signum = LINUX_SIGSTOP;
+
+	// XNU attaches a process-directed signal that every thread blocks to one
+	// thread (get_signalthread(), else get_signalact()'s first active thread);
+	// Linux would leave it shared pending for whichever thread unblocks first.
+	if (pid > 0 && signum != 0 && linux_signum > 0
+			&& linux_signum != LINUX_SIGKILL && linux_signum != LINUX_SIGSTOP
+			&& linux_signum != LINUX_SIGSTKFLT && !signal_code_delivers_fault(linux_signum))
+	{
+		int target = signal_thread_pending_target(pid, linux_signum);
+
+		if (target > 0)
+		{
+			ret = LINUX_SYSCALL(__NR_tgkill, pid, target, linux_signum);
+			if (ret == 0)
+				return 0;
+		}
+	}
 
 	ret = LINUX_SYSCALL(__NR_kill, pid, linux_signum);
 	if (ret < 0)
