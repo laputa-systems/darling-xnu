@@ -97,6 +97,18 @@ restart:
 				signum_linux_to_bsd(value) | (linux_si.si_code == CLD_DUMPED ? 0x80 : 0));
 	}
 
+	// XNU reports the low 24 bits of the exit status in si_status; Linux waitid keeps only the low 8. A process that
+	// exited with more left the full status with darlingserver (see sys_exit in exit.c); read it whether or not this
+	// wait reaps the child, so a WNOWAIT peek and the reap that follows report the same status.
+	if (linux_si.linux_si_pid != 0 && linux_si.si_code == CLD_EXITED)
+	{
+		bool known = false;
+		int32_t full_status = 0;
+
+		if (dserver_rpc_get_exit_status(linux_si.linux_si_pid, &known, &full_status) >= 0 && known)
+			linux_si.linux_si_status = full_status & 0x00ffffff;
+	}
+
 	if (si != NULL)
 	{
 		siginfo_linux_to_bsd(&linux_si, si);
