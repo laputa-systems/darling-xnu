@@ -17,12 +17,12 @@
 // every signal and relay what sigpending reports while the runner's other
 // threads take the shared SIGCHLD first).
 //
-// On a thread other than the main one, keep only the signals pending on this
-// thread: SigPnd of the calling thread's status file, read through
-// /proc/thread-self. The Linux answer already holds private|shared AND the
-// blocked mask, so intersecting it with SigPnd leaves the thread's private
-// pending signals that are blocked. When the thread status cannot be read,
-// Linux's answer is kept unchanged.
+// Keep only the signals pending on this thread: SigPnd of the calling thread's
+// status file, read through /proc/thread-self, on every thread (the main one
+// included). The Linux answer already holds private|shared AND the blocked
+// mask, so intersecting it with SigPnd leaves the thread's private pending
+// signals that are blocked. When the thread status cannot be read, Linux's
+// answer is kept unchanged.
 static int thread_pending_only(linux_sigset_t pending, linux_sigset_t* out)
 {
 	struct proc_task_status status;
@@ -51,10 +51,9 @@ long sys_sigpending(sigset_t* set)
 	else
 	{
 		long tid = LINUX_SYSCALL0(__NR_gettid);
-		long pid = LINUX_SYSCALL0(__NR_getpid);
 		linux_sigset_t pending;
 
-		if (tid > 0 && pid > 0 && tid != pid && thread_pending_only(set_linux, &pending))
+		if (tid > 0 && thread_pending_only(set_linux, &pending))
 			set_linux = pending;
 
 		sigset_linux_to_bsd(&set_linux, set);
