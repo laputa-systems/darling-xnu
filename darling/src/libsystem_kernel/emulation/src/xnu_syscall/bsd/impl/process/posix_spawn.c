@@ -719,8 +719,10 @@ no_fork:
 				sys_write_nocancel(pipe[1], &record, sizeof(record));
 		}
 
+		// posix_spawn returns ENOEXEC for a file that is neither Mach-O nor a "#!" script like macOS;
+		// the shebang-less text fallback is a Darling extension of direct execve only.
 		ret = sys_execve_with_spawn_options(path, (const char**)argvp, (const char**)envp,
-			dataless_policy, replace ? ports_ticket : 0, requirement, requirement_size, disclaim);
+			dataless_policy, replace ? ports_ticket : 0, requirement, requirement_size, disclaim, false);
 fail:
 		if (replace)
 		{

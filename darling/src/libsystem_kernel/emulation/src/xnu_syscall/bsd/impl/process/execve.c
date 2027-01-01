@@ -188,7 +188,8 @@ static int relocate_exec_pipe_descriptor(int* descriptor)
 }
 
 long sys_execve_with_spawn_options(const char* fname, const char** argvp, const char** envp,
-		const bool* materialize, uint64_t ports_ticket, const void* requirement, size_t requirement_size, bool disclaim)
+		const bool* materialize, uint64_t ports_ticket, const void* requirement, size_t requirement_size, bool disclaim,
+		bool allow_text_script)
 {
 	int ret;
 	static const char* empty_envp[] = { NULL };
@@ -303,7 +304,7 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 	if (!is_classic)
 	{
 		is_script = shebang[0] == '#' && shebang[1] == '!';
-		if (!is_script)
+		if (!is_script && allow_text_script)
 		{
 			if (istext(shebang[0]) && istext(shebang[1]) && istext(shebang[2]) && istext(shebang[3]))
 			{
@@ -672,5 +673,5 @@ long sys_execve_with_spawn_options(const char* fname, const char** argvp, const 
 
 long sys_execve(const char* fname, const char** argvp, const char** envp)
 {
-	return sys_execve_with_spawn_options(fname, argvp, envp, NULL, 0, NULL, 0, false);
+	return sys_execve_with_spawn_options(fname, argvp, envp, NULL, 0, NULL, 0, false, true);
 }
