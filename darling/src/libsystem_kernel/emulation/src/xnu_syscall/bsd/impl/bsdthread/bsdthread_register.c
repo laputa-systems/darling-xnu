@@ -15,6 +15,7 @@
 #include <darling/emulation/common/tsd.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/linux_premigration/signal/sigexc.h>
+#include <darling/emulation/linux_premigration/resources/dserver-rpc-state.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/common/simple.h>
 
@@ -66,6 +67,13 @@ void set_thread_handles(uintptr_t pthread_handle)
 
 	*cancel_marked = 0;
 	if (dserver_rpc_set_thread_handles(pthread_handle, dispatch_qaddr, (uintptr_t) cancel_marked) < 0) {
+		__simple_abort();
+	}
+
+	// The server maintains the flag in this process that tells sigexc_handler whether anyone receives its signals
+	// (dserver-rpc-state.h). Every thread hands over its address so a fork child registers its own process; the
+	// call answers with the current value. Until it is answered the flag is 1, the server path.
+	if (dserver_rpc_set_signal_reporting_flag((uint64_t)(uintptr_t) &__dserver_signals_reported) < 0) {
 		__simple_abort();
 	}
 }

@@ -27,6 +27,7 @@
 #include <darling/emulation/xnu_syscall/machdep/impl/tls.h>
 #include <darling/emulation/linux_premigration/signal/tsd_trap.h>
 #include <darling/emulation/linux_premigration/signal/arm64_insn_emu.h>
+#include <darling/emulation/linux_premigration/resources/dserver-rpc-state.h>
 
 #include <darlingserver/rpc.h>
 
@@ -1033,7 +1034,7 @@ static unsigned int continues;
 // Whether a SIGCONT came while the handler of a SIGTSTP, SIGTTIN or SIGTTOU ran (`before` is `continues` at its start).
 // Linux removes a pending SIGCONT when such a signal is sent, so one that is there now came later, and it has ended the
 // stop. The SIGCONT with which a debugger resumes the process does not.
-static bool continued_since(unsigned int before)
+static bool continued_since(unsigned int before, bool ask_tracer)
 {
 	linux_sigset_t pending = 0;
 	int32_t tracer = 0;
@@ -1041,7 +1042,104 @@ static bool continued_since(unsigned int before)
 	LINUX_SYSCALL(__NR_rt_sigpending, &pending, sizeof(linux_sigset_t));
 	if (__atomic_load_n(&continues, __ATOMIC_SEQ_CST) == before && !(pending & (1ull << (LINUX_SIGCONT - 1))))
 		return false;
-	return dserver_rpc_get_tracer(&tracer) >= 0 && tracer == 0;
+	// the local path runs only for a process darlingserver reports no tracer for
+	return !ask_tracer || (dserver_rpc_get_tracer(&tracer) >= 0 && tracer == 0);
+}
+
+// Whether sigexc_handler can deliver the signal without the server's RPCs. The flag darlingserver maintains in
+// this process says whether anyone receives its signals (a debugger or a tracer); while no one does, an ordinary
+// signal only changes the process's own state and the application's handler runs from the kernel's frame directly.
+// Faults always go to the server (Mach exception delivery is its), and SIGCONT is left to it too (it counts the
+// continues that the stop check below relies on, and a debugger's resume carries a special code). A thread inside
+// an interruptible call must also take the server path: the signal ends that call, and only the server can process
+// it and tell the call whether to return EINTR.
+bool sigexc_local_delivery(int linux_signum, const struct linux_siginfo* info)
+{
+	if (__atomic_load_n(&__dserver_signals_reported, __ATOMIC_RELAXED) != 0)
+		return false;
+	if (is_thread_fault(linux_signum, info))
+		return false;
+	if (linux_signum == LINUX_SIGCONT)
+		return false;
+	return !__dserver_rpc_in_interruptible_call(mach_driver_get_fd());
+}
+
+// Runs the application's handler of the signal on the interrupted context, or takes the signal's default action,
+// as the disposition captured when it was dispatched (`handler`) says. `ask_tracer` is false when the process is
+// known to have no tracer to ask (the local path, sigexc_local_delivery()).
+static void sigexc_deliver(int linux_signum, int bsd_signum, struct linux_siginfo* info,
+		struct linux_ucontext* ctxt, bsd_sig_handler* handler, unsigned int continues_before, bool ask_tracer)
+{
+	if (handler == SIG_IGN
+			|| (handler == SIG_DFL && default_action_ignores(bsd_signum)))
+		return;
+
+	if (handler)
+	{
+		kern_printf("sigexc: will forward signal to app handler (%p)\n", handler);
+
+		// a psynch wait this signal interrupts ends before the handler runs, as in XNU
+		psynch_inproc_signal_arrived();
+
+		// Update the signal mask to what the application actually wanted
+		// sig_masks holds the Darwin-numbered mask given to sigaction()
+		sigset_t bsd_mask = sig_masks[linux_signum];
+		linux_sigset_t set;
+		sigset_bsd_to_linux(&bsd_mask, &set);
+
+		// Keep the current signal blocked, which is the default behavior
+		// (sig_flags holds the Darwin flags given to sigaction())
+		if (!(sig_flags[linux_signum] & BSD_SA_NODEFER))
+			set |= (1ull << (linux_signum-1));
+
+		// The guard covers only Darling's own handler code. The
+		// application's handler may fault on purpose (and handle that
+		// fault with its own SIGSEGV handler), as it can on macOS, so
+		// lift the guard while it runs and put it back afterwards.
+		int lifted_guard_signal = guard_signal();
+		set_guard_signal(0);
+
+		sigexc_run_app_handler(linux_signum, info, ctxt, &set, handler);
+
+		set_guard_signal(lifted_guard_signal);
+	}
+	else if (bsd_signum == SIGSTOP)
+	{
+		kern_printf("sigexc: emulating SIGSTOP\n");
+		LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
+	}
+	else
+	{
+		kern_printf("sigexc: emulating default signal effects\n");
+		// Set handler to SIG_DFL
+		struct linux_sigaction sa;
+		sa.sa_sigaction = (linux_sig_handler*) NULL; // SIG_DFL
+		sa.sa_mask = 0x7fffffff; // all other standard Unix signals should be blocked while the handler is run
+		sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
+		sa.sa_restorer = sig_restorer;
+
+		LINUX_SYSCALL(__NR_rt_sigaction, linux_signum,
+				&sa, NULL,
+				sizeof(sa.sa_mask));
+
+		// Target the faulting thread. kill(0, sig) is process-directed, and
+		// sa_mask above blocks this signal here, so the kernel had to deliver it
+		// to some other thread - which then appears in the core as the crasher.
+		// Unblocking first is required or a thread-directed signal stays pending.
+		linux_sigset_t unblock = (1ull << (linux_signum - 1));
+		LINUX_SYSCALL(__NR_rt_sigprocmask, 1 /* LINUX_SIG_UNBLOCK */,
+				&unblock, NULL, sizeof(linux_sigset_t));
+
+		int pid = LINUX_SYSCALL(__NR_getpid);
+		int tid = LINUX_SYSCALL(__NR_gettid);
+		const bool stop = bsd_signum == SIGTSTP || bsd_signum == SIGTTIN || bsd_signum == SIGTTOU;
+		if (!stop || !continued_since(continues_before, ask_tracer))
+			LINUX_SYSCALL(__NR_tgkill, pid, tid, linux_signum);
+
+		// the process goes on after a stop, and its next SIGTSTP is for a debugger or a kqueue filter, too
+		if (bsd_signum == SIGTSTP)
+			install_sigexc_handler(linux_signum, true, true);
+	}
 }
 
 void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_ucontext* ctxt)
@@ -1124,6 +1222,29 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 
 	if (ctxt != NULL)
 		sigexc_unpark_abandoned_altstack(ctxt);
+
+	if (sigexc_local_delivery(linux_signum, info))
+	{
+		// No server call: the signal is delivered from this frame alone (sigexc_local_delivery()).
+		if (!runs_app_handler(linux_signum))
+			sigexc_count_unseen();
+		sigexc_kqueue_notify(linux_signum);
+
+		kern_printf("sigexc_handler(%d, %p, %p) local\n", linux_signum, info, ctxt);
+
+		int local_bsd_signum = signum_linux_to_bsd(linux_signum);
+		if (local_bsd_signum <= 0)
+			kern_printf("sigexc: Unmapped signal!\n");
+		else
+			sigexc_deliver(linux_signum, local_bsd_signum, info, ctxt,
+					__atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE), continues_before, false);
+
+		if (ctxt)
+			restart_if_in_restartable_range(ctxt);
+
+		set_guard_signal(in_sigexc_handler_signal);
+		return;
+	}
 
 	// XNU resumes a process for PT_CONTINUE without a signal
 	const bool debugger_resume = linux_signum == LINUX_SIGCONT && info != NULL && info->si_code == SIGEXC_SI_RESUME;
@@ -1243,80 +1364,8 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
 	// Another thread can replace the disposition with sigaction() while the signal is being
 	// delivered: capture the handler this signal was dispatched to and deliver to it, as XNU
 	// does (ps_sigact is read once, when the signal is delivered, and not looked up again).
-	bsd_sig_handler* handler = __atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE);
-	if (handler != SIG_IGN
-			&& !(handler == SIG_DFL && default_action_ignores(bsd_signum)))
-	{
-		if (handler)
-		{
-			kern_printf("sigexc: will forward signal to app handler (%p)\n", handler);
-
-			// a psynch wait this signal interrupts ends before the handler runs, as in XNU
-			psynch_inproc_signal_arrived();
-
-			// Update the signal mask to what the application actually wanted
-			// sig_masks holds the Darwin-numbered mask given to sigaction()
-			sigset_t bsd_mask = sig_masks[linux_signum];
-			linux_sigset_t set;
-			sigset_bsd_to_linux(&bsd_mask, &set);
-
-			// Keep the current signal blocked, which is the default behavior
-			// (sig_flags holds the Darwin flags given to sigaction())
-			if (!(sig_flags[linux_signum] & BSD_SA_NODEFER))
-				set |= (1ull << (linux_signum-1));
-
-			// The guard covers only Darling's own handler code. The
-			// application's handler may fault on purpose (and handle that
-			// fault with its own SIGSEGV handler), as it can on macOS, so
-			// lift the guard while it runs and put it back afterwards.
-			int lifted_guard_signal = guard_signal();
-			set_guard_signal(0);
-
-			sigexc_run_app_handler(linux_signum, info, ctxt, &set, handler);
-
-			set_guard_signal(lifted_guard_signal);
-		}
-		else
-		{
-			if (bsd_signum == SIGSTOP)
-			{
-				kern_printf("sigexc: emulating SIGSTOP\n");
-				LINUX_SYSCALL(__NR_kill, LINUX_SYSCALL0(__NR_getpid), LINUX_SIGSTOP);
-			}
-			else
-			{
-				kern_printf("sigexc: emulating default signal effects\n");
-				// Set handler to SIG_DFL
-				struct linux_sigaction sa;
-				sa.sa_sigaction = (linux_sig_handler*) NULL; // SIG_DFL
-				sa.sa_mask = 0x7fffffff; // all other standard Unix signals should be blocked while the handler is run
-				sa.sa_flags = LINUX_SA_RESTORER | LINUX_SA_SIGINFO | LINUX_SA_RESTART | LINUX_SA_ONSTACK;
-				sa.sa_restorer = sig_restorer;
-
-				LINUX_SYSCALL(__NR_rt_sigaction, linux_signum,
-						&sa, NULL,
-						sizeof(sa.sa_mask));
-
-				// Target the faulting thread. kill(0, sig) is process-directed, and
-				// sa_mask above blocks this signal here, so the kernel had to deliver it
-				// to some other thread - which then appears in the core as the crasher.
-				// Unblocking first is required or a thread-directed signal stays pending.
-				linux_sigset_t unblock = (1ull << (linux_signum - 1));
-				LINUX_SYSCALL(__NR_rt_sigprocmask, 1 /* LINUX_SIG_UNBLOCK */,
-						&unblock, NULL, sizeof(linux_sigset_t));
-
-				int pid = LINUX_SYSCALL(__NR_getpid);
-				int tid = LINUX_SYSCALL(__NR_gettid);
-				const bool stop = bsd_signum == SIGTSTP || bsd_signum == SIGTTIN || bsd_signum == SIGTTOU;
-				if (!stop || !continued_since(continues_before))
-					LINUX_SYSCALL(__NR_tgkill, pid, tid, linux_signum);
-
-				// the process goes on after a stop, and its next SIGTSTP is for a debugger or a kqueue filter, too
-				if (bsd_signum == SIGTSTP)
-					install_sigexc_handler(linux_signum, true, true);
-			}
-		}
-	}
+	sigexc_deliver(linux_signum, bsd_signum, info, ctxt,
+			__atomic_load_n(&sig_handlers[linux_signum], __ATOMIC_ACQUIRE), continues_before, true);
 
 	kern_printf("sigexc: handler (%d) returning\n", linux_signum);
 

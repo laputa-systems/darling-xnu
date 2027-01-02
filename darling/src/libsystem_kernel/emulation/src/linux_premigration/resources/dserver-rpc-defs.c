@@ -26,6 +26,33 @@ int __dserver_rpc_spin = DSERVER_RPC_SPIN_DEFAULT;
 // every thread starts with no debt (dserver-rpc-defs.h)
 struct dserver_rpc_spin_state __dserver_rpc_spin_states[DSERVER_RPC_SPIN_SLOTS];
 
+// read by sigexc_handler, written by darlingserver (see dserver-rpc-state.h)
+unsigned char __dserver_signals_reported = 1;
+unsigned int __dserver_rpc_interruptible_depth[DSERVER_RPC_INTERRUPTIBLE_SLOTS];
+
+int __dserver_rpc_interruptible_enter(int socket) {
+	if (socket < 0) {
+		return 0;
+	}
+	int slot = (int)((unsigned int)socket % DSERVER_RPC_INTERRUPTIBLE_SLOTS) + 1;
+	__atomic_add_fetch(&__dserver_rpc_interruptible_depth[slot - 1], 1, __ATOMIC_RELAXED);
+	return slot;
+};
+
+void __dserver_rpc_interruptible_leave(int* slot) {
+	if (slot != NULL && *slot > 0) {
+		__atomic_sub_fetch(&__dserver_rpc_interruptible_depth[*slot - 1], 1, __ATOMIC_RELAXED);
+		*slot = 0;
+	}
+};
+
+bool __dserver_rpc_in_interruptible_call(int socket) {
+	if (socket < 0) {
+		return false;
+	}
+	return __atomic_load_n(&__dserver_rpc_interruptible_depth[(unsigned int)socket % DSERVER_RPC_INTERRUPTIBLE_SLOTS], __ATOMIC_RELAXED) > 0;
+};
+
 unsigned int dserver_rpc_spin_now_us(void) {
 	struct timespec ts;
 	// through the vDSO where Darling uses it, a system call otherwise; if the clock cannot be read, every call

@@ -218,10 +218,12 @@ long sys_sigaction(int signum, const struct bsd___sigaction* nsa, struct bsd_sig
 static void handler_linux_to_bsd_wrapper(int linux_signum, struct linux_siginfo* info, void* ctxt) {
 	if (ctxt != NULL)
 		sigexc_unpark_abandoned_altstack((struct linux_ucontext*) ctxt);
-	sigexc_interrupt_enter(false);
 	// the mask the kernel applied for the application's handler
 	linux_sigset_t mask;
 	LINUX_SYSCALL(__NR_rt_sigprocmask, 0 /* LINUX_SIG_BLOCK */, NULL, &mask, sizeof(mask));
+	bool local = sigexc_local_delivery(linux_signum, info);
+	if (!local)
+		sigexc_interrupt_enter(false);
 	// The kernel ran this wrapper because the disposition was an application handler when the
 	// signal was delivered. Another thread can reset it to SIG_DFL or SIG_IGN before this runs;
 	// there is no handler to call then, and calling it would be a null or SIG_IGN call.
@@ -229,7 +231,8 @@ static void handler_linux_to_bsd_wrapper(int linux_signum, struct linux_siginfo*
 	if (handler != XNU_SIG_DFL && handler != XNU_SIG_IGN && handler != NULL)
 		sigexc_run_app_handler(linux_signum, info, (struct linux_ucontext*) ctxt, &mask, handler);
 	restart_if_in_restartable_range((struct linux_ucontext*) ctxt);
-	dserver_rpc_interrupt_exit();
+	if (!local)
+		dserver_rpc_interrupt_exit();
 };
 
 // The flags XNU's sigaction() reports for the old action (bsd/kern/kern_sig.c): the ones it keeps per

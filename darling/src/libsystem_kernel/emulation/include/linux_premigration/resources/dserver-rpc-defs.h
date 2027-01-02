@@ -22,6 +22,8 @@
 
 #include <rtsig.h>
 
+#include <darling/emulation/linux_premigration/resources/dserver-rpc-state.h>
+
 #ifndef DSERVER_RPC_HOOKS_ARCHITECTURE
 #define DSERVER_RPC_HOOKS_ARCHITECTURE 1
 enum dserver_rpc_architecture {

@@ -24,6 +24,12 @@ void darling_sigexc_self(void);
 
 void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_ucontext* ctxt);
 
+// Whether sigexc_handler can deliver the signal without darlingserver's RPCs: the process has registered (and the
+// server published) that no debugger or tracer receives its signals, the signal is not a fault, and the calling
+// thread is not inside a call that a signal may interrupt. The handler for SIGCHLD, SIGTTOU and SIGTTIN
+// (handler_linux_to_bsd_wrapper, sigaction.c) asks the same of its signals.
+bool sigexc_local_delivery(int linux_signum, const struct linux_siginfo* info);
+
 // Whether sigexc_handler is the Linux handler of this signal once the application has called
 // sigaction() for it (as opposed to signals the kernel does not allow handling, and SIGCHLD,
 // SIGTTOU and SIGTTIN, whose Linux disposition sigaction() sets itself, because the kernel acts
