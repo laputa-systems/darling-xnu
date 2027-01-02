@@ -1061,7 +1061,12 @@ bool sigexc_local_delivery(int linux_signum, const struct linux_siginfo* info)
 		return false;
 	if (linux_signum == LINUX_SIGCONT)
 		return false;
-	return !__dserver_rpc_in_interruptible_call(mach_driver_get_fd());
+	// Only a thread with a connection to the server is a Darwin thread; on any other, the server path requeues
+	// the signal to one of the process's threads (handle_signal_without_server).
+	int socket = mach_driver_get_fd();
+	if (socket < 0)
+		return false;
+	return !__dserver_rpc_in_interruptible_call(socket);
 }
 
 // Runs the application's handler of the signal on the interrupted context, or takes the signal's default action,

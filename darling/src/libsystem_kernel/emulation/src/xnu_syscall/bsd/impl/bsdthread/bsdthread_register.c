@@ -72,10 +72,9 @@ void set_thread_handles(uintptr_t pthread_handle)
 
 	// The server maintains the flag in this process that tells sigexc_handler whether anyone receives its signals
 	// (dserver-rpc-state.h). Every thread hands over its address so a fork child registers its own process; the
-	// call answers with the current value. Until it is answered the flag is 1, the server path.
-	if (dserver_rpc_set_signal_reporting_flag((uint64_t)(uintptr_t) &__dserver_signals_reported) < 0) {
-		__simple_abort();
-	}
+	// call answers with the current value. Until it is answered the flag is 1, the server path; a failure (an
+	// older server, or the process already gone) leaves it there.
+	dserver_rpc_set_signal_reporting_flag((uint64_t)(uintptr_t) &__dserver_signals_reported);
 }
 
 long sys_bsdthread_register(void* thread_start, void* wqthread, int pthsize,
